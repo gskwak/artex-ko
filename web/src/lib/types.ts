@@ -652,6 +652,14 @@ export interface Activity {
   detail?: string;
   metadata?: {
     llm_transition?: LLMTransition;
+    blue_case?: {
+      id: number;
+      title: string;
+      event_ids: number[];
+      alert_ids: number[];
+      events_truncated?: boolean;
+      alerts_truncated?: boolean;
+    };
   };
   source_task_id?: string;
   inherited?: boolean;
@@ -1031,7 +1039,7 @@ export interface NotificationDelivery {
 export interface LLMProfile {
   id: string;
   name: string;
-  format: "openai" | "anthropic" | "openai-responses";
+  format: "openai" | "anthropic" | "openai-responses" | "chatgpt" | "claude-code";
   base_url?: string;
   proxy?: string;
   model: string;

@@ -153,6 +153,7 @@
   },
   "nav": {
     "group": {
+      "blue": "Features",
       "function": "Features",
       "system": "System"
     },
@@ -161,6 +162,15 @@
       "approvals": "Approvals",
       "asset-intercept": "Asset blocking",
       "assets": "Assets",
+      "blueActions": "Response actions",
+      "blueAlerts": "Alerts",
+      "blueCases": "Cases",
+      "blueDashboard": "Dashboard",
+      "blueDetection": "Detection",
+      "blueEvents": "Events",
+      "blueInvestigation": "Investigation",
+      "blueTraffic": "Traffic",
+      "blueRules": "Detection rules",
       "chat": "Chat",
       "commands": "Tool runs",
       "dashboard": "Dashboard",
@@ -179,6 +189,13 @@
       "traffic": "Traffic",
       "workspace": "Workspace"
     }
+  },
+  "teamMode": {
+    "label": "Team mode",
+    "red": "Red team",
+    "blue": "Blue team",
+    "switchToRed": "Switch to Red team",
+    "switchToBlue": "Switch to Blue team"
   },
   "notFound": {
     "back": "Back to home",
@@ -953,6 +970,10 @@
       "triggers": "Triggers"
     },
     "notFound": "Agent not found: {key}",
+    "blueAnalyst": {
+      "description": "Blue Team analyst reviews evidence and writes defensive assessments. It calls the selected model directly without shell, MCP, skills, tools, or triggers.",
+      "modelHint": "Choose the model for defensive analysis, then save settings. The default option follows the active LLM configuration."
+    },
     "llm": {
       "label": "Default model (LLM config)",
       "follow": "Follow task / global active config",
@@ -1855,6 +1876,8 @@
     "empty": "(no agents)",
     "new": "New agent",
     "badgeBuiltin": "Built-in",
+    "badgeBlueAnalyst": "Blue Team analyst",
+    "blueAnalystDescription": "Defensive analysis with an LLM and no tool execution. Edit its model and prompt below.",
     "badgeCustom": "Custom",
     "badgeDisabled": "Disabled",
     "noDescription": "(no description)",
@@ -3699,5 +3722,39 @@
       "min": "{n}min",
       "hour": "{n}h"
     }
+  },
+  "appearance": {
+    "theme": "Theme",
+    "red-light": "Red · Light",
+    "red-dark": "Red · Dark",
+    "blue-light": "Blue · Light",
+    "blue-dark": "Blue · Dark"
+  },
+  "llmSubscriptions": {
+    "title": "Subscription connections",
+    "refresh": "Refresh connection status",
+    "steps": "Connect an account below, then add a model profile, test it, save and activate it. API-key profiles keep their existing registration flow.",
+    "chatgptHint": "Use an eligible ChatGPT plan. Usage is shared with Codex / ChatGPT Work. All ChatGPT profiles use the active account below. Sign in from a browser on the same computer as ARTEX.",
+    "connected": "Connected",
+    "disconnected": "Not connected",
+    "active": "Active",
+    "reauthorize": "Sign in again",
+    "select": "Use account",
+    "disconnect": "Disconnect",
+    "openLogin": "Open OpenAI sign-in",
+    "pending": "Finish sign-in and approve plan usage in the OpenAI tab. This page checks for completion automatically.",
+    "cancel": "Cancel sign-in",
+    "usage": "Manage ChatGPT usage",
+    "revocationWarning": "Local credentials cleared. Remote revocation was not confirmed; disconnect ARTEX in ChatGPT Settings.",
+    "claudeHint": "Use your own Claude subscription through the official Claude Code CLI. ARTEX continues to run its agents and tools; CLI responses arrive after each model turn finishes.",
+    "install": "Claude Code is not installed in the ARTEX runtime. Rebuild with the updated Docker image or install the official CLI.",
+    "claudeLogin": "For Docker: run this command from the ARTEX project folder, complete official sign-in, then refresh status here.",
+    "claudeLocal": "For local deployments, use the same CLAUDE_CONFIG_DIR as ARTEX (default: data/subscriptions/claude). A login on the host is separate from the container.",
+    "claudeLogout": "To disconnect: docker compose exec artex claude auth logout",
+    "guide": "Official login guide",
+    "chatgptFormat": "ChatGPT subscription",
+    "claudeFormat": "Claude subscription (Claude Code)",
+    "profileHint": "Connect your subscription in the panel on the LLM settings page first. Select a model, test the connection, then save and activate. API keys and custom API URLs are not used. Subscription limits apply; output-token caps and per-profile rate controls are not available in this adapter.",
+    "chooseModel": "Load available models with the refresh button"
   }
 }
