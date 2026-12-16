@@ -230,7 +230,7 @@ func (d *DB) ListBlueLLMRecords(model, session string, page, size int) ([]LLMRec
 	return d.listLLMRecords(model, session, "", page, size, true)
 }
 
-const blueLLMRecordScope = `(session_id LIKE 'blue-case-%' OR session_id LIKE 'blue-chat-%')`
+const blueLLMRecordScope = `(session_id LIKE 'blue-case-%' OR session_id LIKE 'blue-chat-%' OR session_id LIKE 'blue-suggestion-%')`
 
 func (d *DB) listLLMRecords(model, session, task string, page, size int, blueOnly bool) ([]LLMRecord, int, error) {
 	if size <= 0 {

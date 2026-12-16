@@ -1592,6 +1592,23 @@ DROP TRIGGER IF EXISTS trg_blue_rules_upd ON blue_rules;
 CREATE TRIGGER trg_blue_rules_upd BEFORE UPDATE ON blue_rules
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+CREATE TABLE IF NOT EXISTS blue_suggestions (
+    id                   BIGSERIAL PRIMARY KEY,
+    asset_id             BIGINT NOT NULL REFERENCES blue_assets(id) ON DELETE CASCADE,
+    kind                 TEXT NOT NULL CHECK (kind IN ('rule','filter')),
+    status               TEXT NOT NULL DEFAULT 'pending'
+                         CHECK (status IN ('pending','approved','rejected')),
+    draft                JSONB NOT NULL CHECK (jsonb_typeof(draft) = 'object'),
+    test_result          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    rule_id              BIGINT REFERENCES blue_rules(id) ON DELETE SET NULL,
+    collection_config_id BIGINT REFERENCES blue_collection_configs(id) ON DELETE SET NULL,
+    decision_note        TEXT NOT NULL DEFAULT '',
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    decided_at           TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_blue_suggestions_asset
+    ON blue_suggestions(asset_id, created_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS blue_alerts (
     id         BIGSERIAL PRIMARY KEY,
     rule_id    BIGINT NOT NULL REFERENCES blue_rules(id) ON DELETE CASCADE,

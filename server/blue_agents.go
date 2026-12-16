@@ -224,6 +224,17 @@ func hasForbiddenCollectorKey(v any) bool {
 	return false
 }
 
+func validateBlueCollectionDocument(kind string, raw json.RawMessage) error {
+	var decoded any
+	if len(raw) == 0 || len(raw) > 256<<10 || json.Unmarshal(raw, &decoded) != nil {
+		return errors.New("spec must be a JSON object no larger than 256 KiB")
+	}
+	if _, object := decoded.(map[string]any); !object || hasForbiddenCollectorKey(decoded) {
+		return errors.New("spec must be declarative and cannot contain command execution fields")
+	}
+	return validateBlueCollectionSpec(kind, raw)
+}
+
 func validateBlueCollectionSpec(kind string, raw json.RawMessage) error {
 	switch kind {
 	case "log":
@@ -306,16 +317,7 @@ func (s *Server) bluePutCollectionConfig(w http.ResponseWriter, r *http.Request)
 	if !decodeBlueJSON(w, r, &req) {
 		return
 	}
-	var decoded any
-	if len(req.Spec) == 0 || len(req.Spec) > 256<<10 || json.Unmarshal(req.Spec, &decoded) != nil {
-		writeErr(w, http.StatusBadRequest, "spec must be a JSON object no larger than 256 KiB")
-		return
-	}
-	if _, object := decoded.(map[string]any); !object || hasForbiddenCollectorKey(decoded) {
-		writeErr(w, http.StatusBadRequest, "spec must be declarative and cannot contain command execution fields")
-		return
-	}
-	if err := validateBlueCollectionSpec(kind, req.Spec); err != nil {
+	if err := validateBlueCollectionDocument(kind, req.Spec); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid collection spec: "+err.Error())
 		return
 	}

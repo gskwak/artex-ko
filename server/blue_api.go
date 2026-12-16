@@ -55,6 +55,7 @@ func (s *Server) registerBlueRoutes(mux *http.ServeMux) {
 	s.registerBlueSourceRoutes(mux)
 	s.registerBlueAssetRoutes(mux)
 	s.registerBlueAgentRoutes(mux)
+	s.registerBlueSuggestionRoutes(mux)
 	mux.HandleFunc("GET /api/blue/overview", s.blueOverview)
 	mux.HandleFunc("GET /api/blue/tasks", s.blueListTasks)
 	mux.HandleFunc("POST /api/blue/tasks", s.blueCreateTask)
@@ -841,6 +842,10 @@ func (s *Server) bluePatchRule(w http.ResponseWriter, r *http.Request) {
 	}
 	if old == nil {
 		writeErr(w, http.StatusNotFound, "rule not found")
+		return
+	}
+	if old.Origin == "agent" && old.Status != "active" {
+		writeErr(w, http.StatusConflict, "agent rule drafts must be approved or rejected through their suggestion")
 		return
 	}
 	candidate := *old

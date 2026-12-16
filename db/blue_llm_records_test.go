@@ -24,7 +24,7 @@ func TestBlueLLMRecordsAreScopedBeforePaginationAndDetail(t *testing.T) {
 			t.Logf("cleanup: %v", err)
 		}
 	}()
-	sessions := []string{"exp78-main", "blue-case-12-analysis-34", "blue-chat-56"}
+	sessions := []string{"exp78-main", "blue-case-12-analysis-34", "blue-chat-56", "blue-suggestion-78-90"}
 	ids := make([]int64, len(sessions))
 	for i, session := range sessions {
 		if err := d.InsertLLMRecord(&LLMRecord{Model: model, SessionID: session, Status: "ok", RequestBody: session}); err != nil {
@@ -36,11 +36,11 @@ func TestBlueLLMRecordsAreScopedBeforePaginationAndDetail(t *testing.T) {
 	}
 
 	first, total, err := d.ListBlueLLMRecords(model, "", 0, 1)
-	if err != nil || total != 2 || len(first) != 1 || first[0].SessionID != sessions[2] {
+	if err != nil || total != 3 || len(first) != 1 || first[0].SessionID != sessions[3] {
 		t.Fatalf("blue first page = %+v, total=%d, err=%v", first, total, err)
 	}
 	second, total, err := d.ListBlueLLMRecords(model, "", 1, 1)
-	if err != nil || total != 2 || len(second) != 1 || second[0].SessionID != sessions[1] {
+	if err != nil || total != 3 || len(second) != 1 || second[0].SessionID != sessions[2] {
 		t.Fatalf("blue second page = %+v, total=%d, err=%v", second, total, err)
 	}
 	filtered, total, err := d.ListBlueLLMRecords(model, "blue-case-", 0, 10)
@@ -55,7 +55,7 @@ func TestBlueLLMRecordsAreScopedBeforePaginationAndDetail(t *testing.T) {
 		t.Fatalf("blue detail = %+v, err=%v", got, err)
 	}
 	all, count, err := d.ListLLMRecords(model, "", "", 0, 10)
-	if err != nil || count != 3 || len(all) != 3 {
+	if err != nil || count != 4 || len(all) != 4 {
 		t.Fatalf("shared red view unexpectedly changed: count=%d len=%d err=%v", count, len(all), err)
 	}
 }

@@ -65,6 +65,25 @@ export interface BlueCollectionConfig {
   created_at: string;
 }
 
+export interface BlueSuggestion {
+  id: number;
+  asset_id: number;
+  kind: "rule" | "filter";
+  status: "pending" | "approved" | "rejected";
+  draft: Record<string, unknown>;
+  test_result: Record<string, unknown>;
+  rule_id?: number;
+  collection_config_id?: number;
+  decision_note: string;
+  created_at: string;
+  decided_at?: string | null;
+}
+
+export interface BlueSuggestionRun {
+  suggestions: BlueSuggestion[];
+  warnings: string[];
+}
+
 export interface CreateBlueAsset {
   kind: BlueAssetKind;
   identifier: string;
@@ -113,6 +132,11 @@ export const blueAssetsApi = {
     blueRequest<BlueCollectionConfig>(`/assets/${id}/collection/${kind}`),
   putCollectionConfig: (id: number, kind: "log" | "packet", spec: Record<string, unknown>) =>
     blueRequest<BlueCollectionConfig>(`/assets/${id}/collection/${kind}`, json("PUT", { spec })),
+  suggestions: (id: number) => blueRequest<BlueSuggestion[]>(`/assets/${id}/suggestions?limit=100`),
+  generateSuggestions: (id: number) =>
+    blueRequest<BlueSuggestionRun>(`/assets/${id}/suggestions`, json("POST", { event_limit: 60 })),
+  decideSuggestion: (id: number, decision: "approved" | "rejected", note = "") =>
+    blueRequest<BlueSuggestion>(`/suggestions/${id}/decision`, json("POST", { decision, note })),
   caseAssets: (caseID: number) => blueRequest<BlueCaseAsset[]>(`/cases/${caseID}/assets`),
   linkCaseAsset: (caseID: number, assetID: number) =>
     blueRequest<BlueAsset>(`/cases/${caseID}/assets`, json("POST", { asset_id: assetID })),

@@ -397,6 +397,24 @@ func (d *DB) ListBlueEvents(ctx context.Context, caseID *int64, source string, l
 	return d.SearchBlueEvents(ctx, caseID, source, "", "", limit, offset)
 }
 
+func (d *DB) ListBlueEventsByAsset(ctx context.Context, assetID int64, limit int) ([]BlueEvent, error) {
+	rows, err := d.QueryContext(ctx, `SELECT `+blueEventColumns+` FROM blue_events
+		WHERE asset_id=$1 ORDER BY occurred_at DESC,id DESC LIMIT $2`, assetID, blueLimit(limit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BlueEvent{}
+	for rows.Next() {
+		event, err := scanBlueEvent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *event)
+	}
+	return out, rows.Err()
+}
+
 // SearchBlueEvents uses literal substring matches rather than LIKE patterns.
 // Raw telemetry is included because many imported formats keep useful fields
 // only in their original JSON payload.
