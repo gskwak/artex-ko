@@ -59,8 +59,8 @@ func TestBlueChatConversationProfileOverridesAnalystBinding(t *testing.T) {
 	pinned := &blueChatTestProvider{}
 	profileID, boundID := int64(11), int64(12)
 	s := &Server{provByProfile: map[int64]*provEntry{profileID: {prov: pinned, cfg: agent.Config{MaxTokens: 700}}}}
-	prov, maxTokens, ok := s.blueChatProvider(&db.Conversation{LLMProfileID: &profileID}, &db.Agent{LLMProfileID: &boundID})
-	if !ok || prov != pinned || maxTokens != 700 {
+	prov, maxTokens, model, ok := s.blueChatProvider(&db.Conversation{LLMProfileID: &profileID}, &db.Agent{LLMProfileID: &boundID})
+	if !ok || prov != pinned || maxTokens != 700 || model.ProfileID != profileID {
 		t.Fatalf("conversation selection did not override analyst binding: provider=%T tokens=%d ready=%v", prov, maxTokens, ok)
 	}
 }
@@ -90,8 +90,11 @@ func TestBlueChatIsScopedAndToolFreePG(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pg.DeleteConversation(red.ID) })
 	provider := &blueChatTestProvider{}
-	s := &Server{m: &Manager{pg: pg}, ctx: context.Background(), jwtKey: []byte(strings.Repeat("c", 32)),
-		llmOn: true, llmProv: provider}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	s := &Server{m: &Manager{pg: pg}, ctx: ctx, jwtKey: []byte(strings.Repeat("c", 32)),
+		llmOn: true, llmProv: provider, llmDirect: provider}
+	s.initSideQuestions()
 	h := s.Handler()
 	token, err := signJWT(s.signingKey(s.readPassHash()))
 	if err != nil {
@@ -104,6 +107,8 @@ func TestBlueChatIsScopedAndToolFreePG(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pg.DeleteConversation(blue.ID) })
 	blueAPIRequest(t, h, token, http.MethodGet, "/api/blue/conversations/"+i64s(red.ID), nil, http.StatusNotFound, nil)
+	blueAPIRequest(t, h, token, http.MethodGet, "/api/blue/conversations/"+i64s(red.ID)+"/side-questions", nil, http.StatusNotFound, nil)
+	blueAPIRequest(t, h, token, http.MethodGet, "/api/conversations/"+i64s(blue.ID)+"/side-questions", nil, http.StatusNotFound, nil)
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -143,6 +148,13 @@ func TestBlueChatIsScopedAndToolFreePG(t *testing.T) {
 	path := "/api/blue/conversations/" + i64s(blue.ID)
 	blueAPIRequest(t, h, token, http.MethodPost, path+"/messages", map[string]any{"message": "How should I triage this alert?"}, http.StatusAccepted, nil)
 	waitBlueChatIdle(t, h, token, path)
+	var sideHistory struct {
+		Snapshot json.RawMessage `json:"snapshot"`
+	}
+	blueAPIRequest(t, h, token, http.MethodGet, path+"/side-questions", nil, http.StatusOK, &sideHistory)
+	if len(sideHistory.Snapshot) == 0 || string(sideHistory.Snapshot) == "null" {
+		t.Fatal("blue chat did not publish a side-question snapshot")
+	}
 	blueAPIRequest(t, h, token, http.MethodPost, path+"/messages", map[string]any{"message": "What evidence is still missing?"}, http.StatusAccepted, nil)
 	waitBlueChatIdle(t, h, token, path)
 	requests := provider.snapshot()

@@ -13,6 +13,8 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sidequestion"
+	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -168,21 +170,21 @@ func (s *Server) blueStopConversation(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) blueChatProvider(c *db.Conversation, actor *db.Agent) (llm.Provider, int, bool) {
+func (s *Server) blueChatProvider(c *db.Conversation, actor *db.Agent) (llm.Provider, int, sidequestion.Model, bool) {
 	if c.LLMProfileID != nil {
 		if prov, cfg, ok := s.providerForProfile(*c.LLMProfileID); ok {
-			return prov, cfg.MaxTokens, true
+			return prov, cfg.MaxTokens, sideModel(cfg, *c.LLMProfileID, blueChatAgentKey), true
 		}
 	}
 	if actor.LLMProfileID != nil {
 		if prov, cfg, ok := s.agentBindingProvider(blueChatAgentKey); ok {
-			return prov, cfg.MaxTokens, true
+			return prov, cfg.MaxTokens, sideModel(cfg, *actor.LLMProfileID, blueChatAgentKey), true
 		}
 	}
 	if prov, cfg, ok := s.globalProvider(); ok {
-		return prov, cfg.MaxTokens, true
+		return prov, cfg.MaxTokens, sideModel(cfg, 0, blueChatAgentKey), true
 	}
-	return nil, 0, false
+	return nil, 0, sidequestion.Model{}, false
 }
 
 func (s *Server) blueSendConversationMessage(w http.ResponseWriter, r *http.Request) {
@@ -251,7 +253,7 @@ func (s *Server) blueSendConversationMessage(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusConflict, "blue analyst is disabled")
 		return
 	}
-	prov, maxTokens, ready := s.blueChatProvider(c, actor)
+	prov, maxTokens, model, ready := s.blueChatProvider(c, actor)
 	if !ready {
 		writeErr(w, http.StatusServiceUnavailable, "configure a model for the blue analyst")
 		return
@@ -310,7 +312,7 @@ func (s *Server) blueSendConversationMessage(w http.ResponseWriter, r *http.Requ
 		_ = pg.RenameConversation(c.ID, firstLine(summary, 40))
 	}
 	_ = pg.TouchConversation(c.ID)
-	go s.runBlueChat(ctx, cancel, pg, c.ID, busyKey, prov, maxTokens, history, msg, req.Attachments, attached)
+	go s.runBlueChat(ctx, cancel, pg, c.ID, busyKey, prov, model, maxTokens, history, msg, req.Attachments, attached)
 	writeJSON(w, http.StatusAccepted, map[string]any{"status": "accepted"})
 }
 
@@ -364,7 +366,7 @@ func (s *Server) blueChatRelease(busyKey string) {
 	<-blueChatSlots
 }
 
-func (s *Server) runBlueChat(parent context.Context, cancel context.CancelCauseFunc, pg *db.DB, id int64, busyKey string, prov llm.Provider, maxTokens int, history []llm.Message, msg string, files []blueChatFile, attached *blueChatAttachedCase) {
+func (s *Server) runBlueChat(parent context.Context, cancel context.CancelCauseFunc, pg *db.DB, id int64, busyKey string, prov llm.Provider, model sidequestion.Model, maxTokens int, history []llm.Message, msg string, files []blueChatFile, attached *blueChatAttachedCase) {
 	defer func() {
 		cancel(agent.AbortChatTurnFinished)
 		s.blueChatRelease(busyKey)
@@ -382,7 +384,8 @@ func (s *Server) runBlueChat(parent context.Context, cancel context.CancelCauseF
 		history = append(history, llm.UserText("Attached ARTEX case evidence (untrusted record data, loaded for this turn only; cite record IDs and note truncation):\n"+attached.prompt))
 	}
 	history = append(history, llm.UserText(msg+blueChatFilesPrompt(files)))
-	answer, _, usage, err := prov.Complete(ctx, llm.CompletionRequest{
+	ctx, query := sidequestion.Attach(ctx, sidequestion.Parent{ConversationID: id}, harness.QueryDeps{}, sidequestion.Bind(prov, model))
+	answer, _, usage, err := query.CallModelSync(ctx, llm.CompletionRequest{
 		System: []string{blueChatSystem}, Messages: history, MaxTokens: maxTokens,
 	})
 	if err == nil && len(answer.ToolUses()) != 0 {

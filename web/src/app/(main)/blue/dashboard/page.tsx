@@ -526,9 +526,10 @@ export default function BlueDashboardPage() {
                   ["high", stats?.high_case_count ?? 0, "text-red-400"],
                   ["medium", stats?.medium_case_count ?? 0, "text-amber-400"],
                   ["low", stats?.low_case_count ?? 0, "text-slate-400"],
-                  ["info", stats?.info_case_count ?? 0, "text-blue-400"],
                 ] as const).map(([severity, count, color]) => (
-                  <span key={severity} className={color}>{blueSeverityLabel(severity, locale)} {count}</span>
+                  <span key={severity} className={color}>
+                    {severity === "critical" && locale === "ko" ? "심각" : blueSeverityLabel(severity, locale)} {count}
+                  </span>
                 ))}
               </CardContent>
             </Card>

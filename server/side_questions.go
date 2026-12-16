@@ -236,13 +236,13 @@ func (s *Server) sideParent(w http.ResponseWriter, r *http.Request, kind string)
 		writeErr(w, 400, "bad id")
 		return p, false
 	}
-	if kind == "conversation" {
+	if kind == "conversation" || kind == "blue_conversation" {
 		c, err := s.m.pg.GetConversation(id)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return p, false
 		}
-		if c == nil || c.AgentKey == blueChatAgentKey {
+		if c == nil || (c.AgentKey == blueChatAgentKey) != (kind == "blue_conversation") {
 			writeErr(w, 404, "conversation not found")
 			return p, false
 		}
@@ -289,7 +289,7 @@ func (s *Server) sideParent(w http.ResponseWriter, r *http.Request, kind string)
 }
 
 func (s *Server) registerSideRoutes(mux *http.ServeMux) {
-	for _, route := range []struct{ path, kind string }{{"/api/conversations/{id}", "conversation"}, {"/api/tasks/{id}/chat", "main"}, {"/api/tasks/{id}/intents/{iid}", "worker"}} {
+	for _, route := range []struct{ path, kind string }{{"/api/conversations/{id}", "conversation"}, {"/api/blue/conversations/{id}", "blue_conversation"}, {"/api/tasks/{id}/chat", "main"}, {"/api/tasks/{id}/intents/{iid}", "worker"}} {
 		for _, method := range []string{"GET", "POST", "DELETE"} {
 			mux.HandleFunc(method+" "+route.path+"/side-questions", func(w http.ResponseWriter, r *http.Request) {
 				p, ok := s.sideParent(w, r, route.kind)
@@ -413,9 +413,13 @@ func (s *Server) handleSideQuestions(w http.ResponseWriter, r *http.Request, p s
 		writeErr(w, 429, sideErrConcurrencyLimit)
 		return
 	}
-	agentQuestion, ok := s.prepareChatMentionMessage(w, in.Question)
-	if !ok {
-		return
+	agentQuestion := in.Question
+	if !strings.HasPrefix(r.URL.Path, "/api/blue/") {
+		var ok bool
+		agentQuestion, ok = s.prepareChatMentionMessage(w, in.Question)
+		if !ok {
+			return
+		}
 	}
 	if err = s.m.pg.SaveSideSnapshot(r.Context(), *snap); err != nil {
 		writeErr(w, 500, err.Error())

@@ -16,7 +16,6 @@ import {
   Pin,
   PinOff,
   Plus,
-  Search,
   Square,
   Trash2,
   X,
@@ -26,6 +25,7 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
 import { Transcript } from "@/components/transcript";
+import { SideQuestionButton, SideQuestionWorkspace } from "@/components/side-question-workspace";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,9 +49,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useActiveLocale } from "@/i18n/locale-store";
+import { useSideQuestions } from "@/hooks/use-side-questions";
 import { mergeActivities } from "@/lib/activity-merge";
 import { api } from "@/lib/api";
 import { type BlueCase, blueApi } from "@/lib/blue-api";
@@ -59,6 +61,7 @@ import { type BlueChatAttachment, blueChatApi } from "@/lib/blue-chat-api";
 import { useBlueChatCopy } from "@/lib/blue-chat-copy";
 import { parseBlueEvidenceIDs } from "@/lib/blue-evidence-ids";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
+import { isBtwCommand } from "@/lib/side-questions";
 import type { Activity, Conversation, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -396,6 +399,7 @@ function Composer({
   attachments,
   onPickFiles,
   onRemoveAttachment,
+  allowBtw,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -409,6 +413,7 @@ function Composer({
   attachments?: BlueChatAttachment[];
   onPickFiles?: (files: File[]) => void;
   onRemoveAttachment?: (index: number) => void;
+  allowBtw?: boolean;
 }) {
   const copy = useBlueChatCopy();
   const t = useTranslations("chat");
@@ -418,7 +423,7 @@ function Composer({
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!shouldSubmitOnKey(event, sendMode)) return;
     event.preventDefault();
-    if (!busy && !running && !disabled && (value.trim() || files.length > 0)) onSend();
+    if (!busy && !disabled && (allowBtw && isBtwCommand(value) || !running && (value.trim() || files.length > 0))) onSend();
   };
   return (
     <div className="border-t p-3">
@@ -468,8 +473,13 @@ function Composer({
           className="max-h-40 min-h-10 min-w-0 flex-1 resize-none"
           rows={1}
           maxLength={16000}
-          disabled={busy || running || disabled}
+          disabled={busy || disabled || running && !allowBtw}
         />
+        {running && allowBtw && isBtwCommand(value) && (
+          <Button size="icon" onClick={onSend} aria-label={t("composer.sendSideQuestion")} title={t("composer.sendSideQuestion")}>
+            <ArrowUp className="size-4" />
+          </Button>
+        )}
         {running ? (
           <Button
             size="icon"
@@ -509,6 +519,7 @@ function ConversationView({
 }) {
   const copy = useBlueChatCopy();
   const t = useTranslations("chat");
+  const side = useSideQuestions(`/api/blue/conversations/${conversation.id}`);
   const [messages, setMessages] = React.useState<Activity[]>([]);
   const [loaded, setLoaded] = React.useState(false);
   const [loadError, setLoadError] = React.useState("");
@@ -679,6 +690,7 @@ function ConversationView({
 
   async function send() {
     const message = input.trim();
+    if (side.handleCommand(message, () => setInput(""))) return;
     const selectedFiles = attachments;
     if ((!message && selectedFiles.length === 0) || busy || running) return;
     const eventIDs = parseBlueEvidenceIDs(eventIDsInput);
@@ -735,7 +747,7 @@ function ConversationView({
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <SideQuestionWorkspace side={side} label={copy.analyst} composerLayout="inline">
       <div className="flex min-w-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">
         <Bot className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 max-w-48 truncate text-sm font-medium">{copy.analyst}</span>
@@ -752,6 +764,7 @@ function ConversationView({
             {t("live")}
           </span>
         )}
+        <SideQuestionButton side={side} />
         <div className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-xs text-muted-foreground max-sm:w-full max-sm:flex-wrap">
           {tokenTotal.turns > 0 && (
             <span title={t("turnsTooltip")} className="tabular-nums">
@@ -789,6 +802,7 @@ function ConversationView({
         onStop={() => void stop()}
         busy={busy}
         running={running}
+        allowBtw
         attachments={attachments}
         onPickFiles={(files) => void pickFiles(files)}
         onRemoveAttachment={(index) => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
@@ -820,7 +834,7 @@ function ConversationView({
         onChange={(id) => void changeProfile(id)}
         disabled={profileBusy || running}
       />
-    </div>
+    </SideQuestionWorkspace>
   );
 }
 
@@ -832,6 +846,7 @@ function DraftView({
   onStarted: (conversation: Conversation) => void;
 }) {
   const copy = useBlueChatCopy();
+  const t = useTranslations("chat");
   const [input, setInput] = React.useState("");
   const [attachments, setAttachments] = React.useState<BlueChatAttachment[]>([]);
   const [attachedCase, setAttachedCase] = React.useState<CaseSelection | null>(null);
@@ -881,9 +896,8 @@ function DraftView({
         <div className="flex size-12 items-center justify-center rounded-full bg-primary/10">
           <Bot className="size-6 text-primary" />
         </div>
-        <h2 className="text-sm font-medium">{copy.emptyTitle}</h2>
-        <p className="max-w-md text-xs text-muted-foreground">{copy.emptyHint}</p>
-        <p className="max-w-lg text-xs text-muted-foreground">{copy.scope}</p>
+        <div className="text-sm font-medium">{copy.emptyTitle}</div>
+        <p className="max-w-md text-xs text-muted-foreground">{copy.description}</p>
       </div>
       <Composer
         value={input}
@@ -916,10 +930,18 @@ function DraftView({
           </div>
         }
         leftSlot={
-          <div className="flex h-9 w-full items-center gap-2 rounded-md border bg-background px-3 text-sm sm:w-40">
-            <Bot className="size-3.5" />
-            <span className="truncate">{copy.analyst}</span>
-          </div>
+          <Select value="blue_analyst" onValueChange={() => {}}>
+            <SelectTrigger className="w-full sm:w-40" aria-label={t("agentPicker.placeholder")}>
+              <SelectValue placeholder={t("agentPicker.placeholder")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="blue_analyst">
+                  <span className="flex items-center gap-2"><Bot className="size-3.5" />{copy.analyst}</span>
+                </SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         }
       />
       <ModelPicker profiles={profiles} selected={profileID} onChange={setProfileID} disabled={busy} />
@@ -1079,7 +1101,7 @@ export default function BlueChatPage() {
   const [selectedID, setSelectedID] = React.useState<number | null>(null);
   const [loaded, setLoaded] = React.useState(false);
   const [error, setError] = React.useState("");
-  const [search, setSearch] = React.useState("");
+  const [agentFilter, setAgentFilter] = React.useState<string | null>(null);
   const [deleting, setDeleting] = React.useState<Conversation | null>(null);
   const [actionBusy, setActionBusy] = React.useState(false);
   const [selectionMode, setSelectionMode] = React.useState(false);
@@ -1138,10 +1160,17 @@ export default function BlueChatPage() {
   }, [selectedID]);
 
   const selected = conversations.find((conversation) => conversation.id === selectedID) ?? null;
-  const query = search.trim().toLocaleLowerCase();
-  const filtered = conversations.filter(
-    (conversation) => !query || `${conversation.title} ${conversation.id}`.toLocaleLowerCase().includes(query),
+  const filtered = conversations.filter((conversation) => agentFilter === null || conversation.agent_key === agentFilter);
+  const agentFilterOptions = Array.from(
+    conversations.reduce((groups, conversation) => {
+      groups.set(conversation.agent_key, (groups.get(conversation.agent_key) ?? 0) + 1);
+      return groups;
+    }, new Map<string, number>()),
+    ([key, count]) => ({ key, count }),
   );
+  if (!agentFilterOptions.some((agent) => agent.key === "blue_analyst")) {
+    agentFilterOptions.unshift({ key: "blue_analyst", count: 0 });
+  }
   const visible = filtered.slice(0, visibleConversationCount);
   const pinnedConversations = visible.filter(pinned);
   const recentConversations = visible.filter((conversation) => !pinned(conversation));
@@ -1266,21 +1295,31 @@ export default function BlueChatPage() {
             <Button size="sm" className="w-full" onClick={() => setSelectedID(null)}>
               <Plus /> {copy.newConversation}
             </Button>
-            <div className="relative">
-              <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                className="h-8 pl-8 text-xs"
-                placeholder={copy.search}
-                aria-label={copy.search}
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setVisibleConversationCount(CONVERSATION_LIST_PAGE);
-                  setSelectedConversationIds(new Set());
-                  setBulkDeleteOpen(false);
-                }}
-              />
-            </div>
+            <Select
+              value={agentFilter === null ? "all" : `agent:${agentFilter}`}
+              onValueChange={(value) => {
+                setAgentFilter(value === "all" ? null : value.slice(6));
+                setVisibleConversationCount(CONVERSATION_LIST_PAGE);
+                setSelectedConversationIds(new Set());
+                setBulkDeleteOpen(false);
+              }}
+              disabled={bulkDeleting}
+            >
+              <SelectTrigger size="sm" className="w-full min-w-0" aria-label={t("filterByAgentAria")}>
+                <Bot />
+                <SelectValue placeholder={t("allAgents")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="all">{t("allAgents")}</SelectItem>
+                  {agentFilterOptions.map((agent) => (
+                    <SelectItem key={agent.key} value={`agent:${agent.key}`}>
+                      {t("agentOption", { name: agent.key === "blue_analyst" ? copy.analyst : agent.key, count: agent.count })}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
             {conversations.length > 0 &&
               (selectionMode ? (
                 <div className="flex items-center gap-2 px-1">
@@ -1297,7 +1336,7 @@ export default function BlueChatPage() {
                   <span className="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
                     {selectedConversationCount > 0
                       ? t("selectedCount", { count: selectedConversationCount })
-                      : query
+                      : agentFilter !== null
                         ? t("filteredCount", { shown: filtered.length, total: conversations.length })
                         : t("totalCount", { count: conversations.length })}
                   </span>
@@ -1318,7 +1357,7 @@ export default function BlueChatPage() {
               ) : (
                 <div className="flex items-center gap-2 px-1">
                   <span className="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
-                    {query
+                    {agentFilter !== null
                       ? t("filteredCount", { shown: filtered.length, total: conversations.length })
                       : t("totalCount", { count: conversations.length })}
                   </span>
