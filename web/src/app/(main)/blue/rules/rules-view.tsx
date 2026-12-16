@@ -39,6 +39,10 @@ interface BlueRule {
   value: string;
   severity: Severity;
   enabled: boolean;
+  status: "draft" | "active" | "rejected";
+  origin: "manual" | "agent";
+  rationale: string;
+  attack_ids: string[];
   definition?: unknown;
   created_at: string;
   updated_at: string;
@@ -601,7 +605,11 @@ export default function BlueRulesView({ embedded = false }: { embedded?: boolean
         method: "PATCH",
         body: JSON.stringify({ enabled }),
       });
-      setRules((current) => current.map((item) => (item.id === rule.id ? { ...item, enabled } : item)));
+      setRules((current) =>
+        current.map((item) =>
+          item.id === rule.id ? { ...item, enabled, status: enabled ? "active" : "draft" } : item,
+        ),
+      );
     } catch (error) {
       toast.error(errorMessage(error, t.statusError));
     } finally {
@@ -713,6 +721,16 @@ export default function BlueRulesView({ embedded = false }: { embedded?: boolean
                         <div className="font-medium">{rule.name}</div>
                         {rule.description && (
                           <div className="max-w-96 truncate text-xs text-muted-foreground">{rule.description}</div>
+                        )}
+                        {(rule.origin === "agent" || rule.attack_ids.length > 0) && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {rule.origin === "agent" && <Badge variant="secondary">AI</Badge>}
+                            {rule.attack_ids.map((id) => (
+                              <Badge key={id} variant="outline">
+                                {id}
+                              </Badge>
+                            ))}
+                          </div>
                         )}
                       </TableCell>
                       <TableCell className="font-mono text-xs">

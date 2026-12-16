@@ -144,11 +144,17 @@ func TestBlueAPIInvestigationWorkflowPG(t *testing.T) {
 	var rule db.BlueRule
 	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/rules", map[string]any{
 		"name": fixture, "field": "event_type", "operator": "equals", "value": eventType,
-		"severity": "high", "enabled": true,
+		"severity": "high", "enabled": true, "rationale": "Detect repeated failures",
+		"attack_ids": []string{"t1110", "T1110"},
 	}, http.StatusCreated, &rule)
-	if rule.ID <= 0 || !rule.Enabled {
+	if rule.ID <= 0 || !rule.Enabled || rule.Status != "active" || rule.Origin != "manual" ||
+		rule.Rationale != "Detect repeated failures" || len(rule.AttackIDs) != 1 || rule.AttackIDs[0] != "T1110" {
 		t.Fatalf("created rule lacks ID or is disabled: %+v", rule)
 	}
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/rules", map[string]any{
+		"name": fixture + "-invalid-attack", "field": "message", "operator": "contains", "value": "failure",
+		"attack_ids": []string{"not-a-technique"},
+	}, http.StatusBadRequest, nil)
 	ruleID = rule.ID
 
 	importBody := map[string]any{"events": []map[string]any{
@@ -218,6 +224,9 @@ func TestBlueAPIInvestigationWorkflowPG(t *testing.T) {
 	}
 	blueAPIRequest(t, h, token, http.MethodPatch, rulePath,
 		map[string]any{"enabled": false}, http.StatusOK, &rule)
+	if rule.Enabled || rule.Status != "draft" {
+		t.Fatalf("disabled manual rule must return to draft: %+v", rule)
+	}
 	blueAPIRequest(t, h, token, http.MethodPost, rulePath+"/run",
 		map[string]int{"limit": 100}, http.StatusConflict, nil)
 	blueAPIRequest(t, h, token, http.MethodPost, rulePath+"/test",

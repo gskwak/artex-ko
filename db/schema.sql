@@ -1566,9 +1566,28 @@ CREATE TABLE IF NOT EXISTS blue_rules (
     severity    TEXT NOT NULL DEFAULT 'medium'
                 CHECK (severity IN ('info','low','medium','high','critical')),
     enabled     BOOLEAN NOT NULL DEFAULT false,
+    status      TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN ('draft','active','rejected')),
+    origin      TEXT NOT NULL DEFAULT 'manual'
+                CHECK (origin IN ('manual','agent')),
+    rationale   TEXT NOT NULL DEFAULT '',
+    attack_ids  JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE blue_rules ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE blue_rules ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE blue_rules ADD COLUMN IF NOT EXISTS rationale TEXT NOT NULL DEFAULT '';
+ALTER TABLE blue_rules ADD COLUMN IF NOT EXISTS attack_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
+UPDATE blue_rules SET status='draft' WHERE enabled=false AND status='active';
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='blue_rules_status_check' AND conrelid='blue_rules'::regclass) THEN
+        ALTER TABLE blue_rules ADD CONSTRAINT blue_rules_status_check CHECK (status IN ('draft','active','rejected'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='blue_rules_origin_check' AND conrelid='blue_rules'::regclass) THEN
+        ALTER TABLE blue_rules ADD CONSTRAINT blue_rules_origin_check CHECK (origin IN ('manual','agent'));
+    END IF;
+END $$;
 DROP TRIGGER IF EXISTS trg_blue_rules_upd ON blue_rules;
 CREATE TRIGGER trg_blue_rules_upd BEFORE UPDATE ON blue_rules
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();

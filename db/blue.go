@@ -69,6 +69,10 @@ type BlueRule struct {
 	Definition  json.RawMessage `json:"definition"`
 	Severity    string          `json:"severity"`
 	Enabled     bool            `json:"enabled"`
+	Status      string          `json:"status"`
+	Origin      string          `json:"origin"`
+	Rationale   string          `json:"rationale"`
+	AttackIDs   []string        `json:"attack_ids"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
 }
@@ -82,6 +86,9 @@ type BlueRulePatch struct {
 	Definition  *json.RawMessage `json:"definition,omitempty"`
 	Severity    *string          `json:"severity,omitempty"`
 	Enabled     *bool            `json:"enabled,omitempty"`
+	Status      *string          `json:"status,omitempty"`
+	Rationale   *string          `json:"rationale,omitempty"`
+	AttackIDs   *[]string        `json:"attack_ids,omitempty"`
 }
 
 type BlueAlert struct {
@@ -480,13 +487,20 @@ func (d *DB) ListBlueEventsBeforeID(ctx context.Context, beforeID, maxID int64, 
 	return out, rows.Err()
 }
 
-const blueRuleColumns = `id,name,description,field,operator,value,definition,severity,enabled,created_at,updated_at`
+const blueRuleColumns = `id,name,description,field,operator,value,definition,severity,enabled,status,origin,rationale,attack_ids,created_at,updated_at`
 
 func scanBlueRule(row blueRow) (*BlueRule, error) {
 	r := &BlueRule{}
+	var attackIDs json.RawMessage
 	if err := row.Scan(&r.ID, &r.Name, &r.Description, &r.Field, &r.Operator, &r.Value, &r.Definition,
-		&r.Severity, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		&r.Severity, &r.Enabled, &r.Status, &r.Origin, &r.Rationale, &attackIDs, &r.CreatedAt, &r.UpdatedAt); err != nil {
 		return nil, err
+	}
+	if err := json.Unmarshal(attackIDs, &r.AttackIDs); err != nil {
+		return nil, err
+	}
+	if r.AttackIDs == nil {
+		r.AttackIDs = []string{}
 	}
 	return r, nil
 }
@@ -498,14 +512,29 @@ func (d *DB) CreateBlueRule(ctx context.Context, r BlueRule) (*BlueRule, error) 
 	if r.Severity == "" {
 		r.Severity = "medium"
 	}
+	if r.Status == "" {
+		if r.Enabled {
+			r.Status = "active"
+		} else {
+			r.Status = "draft"
+		}
+	}
+	if r.Origin == "" {
+		r.Origin = "manual"
+	}
 	def, err := blueJSON(r.Definition, "{}")
 	if err != nil {
 		return nil, err
 	}
+	attackIDs, err := json.Marshal(r.AttackIDs)
+	if err != nil {
+		return nil, err
+	}
 	return scanBlueRule(d.QueryRowContext(ctx, `INSERT INTO blue_rules
-		(name,description,field,operator,value,definition,severity,enabled)
-		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8) RETURNING `+blueRuleColumns,
-		r.Name, r.Description, r.Field, r.Operator, r.Value, def, r.Severity, r.Enabled))
+		(name,description,field,operator,value,definition,severity,enabled,status,origin,rationale,attack_ids)
+		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12::jsonb) RETURNING `+blueRuleColumns,
+		r.Name, r.Description, r.Field, r.Operator, r.Value, def, r.Severity, r.Enabled,
+		r.Status, r.Origin, r.Rationale, string(attackIDs)))
 }
 
 func (d *DB) GetBlueRule(ctx context.Context, id int64) (*BlueRule, error) {
@@ -543,14 +572,23 @@ func (d *DB) PatchBlueRule(ctx context.Context, id int64, p BlueRulePatch) (*Blu
 		}
 		def = encoded
 	}
+	var attackIDs any
+	if p.AttackIDs != nil {
+		encoded, err := json.Marshal(*p.AttackIDs)
+		if err != nil {
+			return nil, err
+		}
+		attackIDs = string(encoded)
+	}
 	return scanBlueRule(d.QueryRowContext(ctx, `UPDATE blue_rules SET
 		name=COALESCE($2,name),description=COALESCE($3,description),field=COALESCE($4,field),
 		operator=COALESCE($5,operator),value=COALESCE($6,value),definition=COALESCE($7::jsonb,definition),
-		severity=COALESCE($8,severity),enabled=COALESCE($9,enabled)
+		severity=COALESCE($8,severity),enabled=COALESCE($9,enabled),status=COALESCE($10,status),
+		rationale=COALESCE($11,rationale),attack_ids=COALESCE($12::jsonb,attack_ids)
 		WHERE id=$1 RETURNING `+blueRuleColumns,
 		id, blueOptionalString(p.Name), blueOptionalString(p.Description), blueOptionalString(p.Field),
 		blueOptionalString(p.Operator), blueOptionalString(p.Value), def, blueOptionalString(p.Severity),
-		blueOptionalBool(p.Enabled)))
+		blueOptionalBool(p.Enabled), blueOptionalString(p.Status), blueOptionalString(p.Rationale), attackIDs))
 }
 
 const blueAlertColumns = `id,rule_id,event_id,case_id,title,severity,status,reason,created_at,updated_at`

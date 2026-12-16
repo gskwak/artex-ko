@@ -10,6 +10,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,28 @@ const (
 	maxBlueImportItems = 500
 	maxBlueListLimit   = 1000
 )
+
+var blueAttackIDPattern = regexp.MustCompile(`^T[0-9]{4}(?:\.[0-9]{3})?$`)
+
+func normalizeBlueAttackIDs(values []string) ([]string, error) {
+	if len(values) > 50 {
+		return nil, errors.New("attack_ids accepts at most 50 technique IDs")
+	}
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.ToUpper(strings.TrimSpace(value))
+		if !blueAttackIDPattern.MatchString(value) {
+			return nil, fmt.Errorf("invalid MITRE ATT&CK technique ID %q", value)
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	return out, nil
+}
 
 // registerBlueRoutes keeps defensive investigations separate from the red-team
 // exploration API. The Server's normal JWT middleware protects all these paths.
@@ -668,13 +691,20 @@ func (s *Server) blueCreateRule(w http.ResponseWriter, r *http.Request) {
 		Enabled     *bool           `json:"enabled"`
 		Definition  json.RawMessage `json:"definition"`
 		SigmaYAML   string          `json:"sigma_yaml"`
+		Rationale   string          `json:"rationale"`
+		AttackIDs   []string        `json:"attack_ids"`
 	}
 	if !decodeBlueJSON(w, r, &req) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || len(req.Name) > 200 || len(req.Description) > 10000 {
+	if req.Name == "" || len(req.Name) > 200 || len(req.Description) > 10000 || len(req.Rationale) > 20000 {
 		writeErr(w, http.StatusBadRequest, "invalid rule name or description")
+		return
+	}
+	attackIDs, err := normalizeBlueAttackIDs(req.AttackIDs)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if req.Severity == "" {
@@ -710,6 +740,10 @@ func (s *Server) blueCreateRule(w http.ResponseWriter, r *http.Request) {
 	rule := db.BlueRule{
 		Name: req.Name, Description: req.Description, Field: req.Field, Operator: req.Operator,
 		Value: req.Value, Severity: req.Severity, Enabled: enabled, Definition: req.Definition,
+		Status: "draft", Origin: "manual", Rationale: req.Rationale, AttackIDs: attackIDs,
+	}
+	if enabled {
+		rule.Status = "active"
 	}
 	if _, err := blueCompileRule(rule); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid detection rule: "+err.Error())
@@ -766,6 +800,8 @@ func (s *Server) bluePatchRule(w http.ResponseWriter, r *http.Request) {
 		Enabled     *bool           `json:"enabled"`
 		Definition  json.RawMessage `json:"definition"`
 		SigmaYAML   *string         `json:"sigma_yaml"`
+		Rationale   *string         `json:"rationale"`
+		AttackIDs   *[]string       `json:"attack_ids"`
 	}
 	if !decodeBlueJSON(w, r, &req) {
 		return
@@ -773,6 +809,15 @@ func (s *Server) bluePatchRule(w http.ResponseWriter, r *http.Request) {
 	patch := db.BlueRulePatch{
 		Name: req.Name, Description: req.Description, Field: req.Field,
 		Operator: req.Operator, Value: req.Value, Severity: req.Severity, Enabled: req.Enabled,
+		Rationale: req.Rationale,
+	}
+	if req.AttackIDs != nil {
+		attackIDs, err := normalizeBlueAttackIDs(*req.AttackIDs)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		patch.AttackIDs = &attackIDs
 	}
 	if len(req.Definition) > 0 {
 		patch.Definition = &req.Definition
@@ -818,12 +863,27 @@ func (s *Server) bluePatchRule(w http.ResponseWriter, r *http.Request) {
 	if patch.Severity != nil {
 		candidate.Severity = *patch.Severity
 	}
+	if patch.Enabled != nil {
+		candidate.Enabled = *patch.Enabled
+		status := "draft"
+		if candidate.Enabled {
+			status = "active"
+		}
+		candidate.Status = status
+		patch.Status = &status
+	}
+	if patch.Rationale != nil {
+		candidate.Rationale = *patch.Rationale
+	}
+	if patch.AttackIDs != nil {
+		candidate.AttackIDs = *patch.AttackIDs
+	}
 	if patch.Definition != nil {
 		candidate.Definition = *patch.Definition
 	}
 	if candidate.Name == "" || len(candidate.Name) > 200 || len(candidate.Description) > 10000 ||
 		len(candidate.Field) > 200 || len(candidate.Operator) > 50 || len(candidate.Value) > 10000 ||
-		!validBlueSeverity(candidate.Severity) {
+		len(candidate.Rationale) > 20000 || !validBlueSeverity(candidate.Severity) {
 		writeErr(w, http.StatusBadRequest, "invalid rule name, description or severity")
 		return
 	}
