@@ -2,7 +2,7 @@
 
 블루팀 모드는 보안 이벤트를 가져와 탐지 규칙으로 경보를 만들고, 사건에 증거와 판단을 기록하는 방어 조사 공간입니다. 기본 메뉴는 **대시보드·대화·작업·조사·도구 실행·LLM 기록·자산·자산 동기화·작업 공간**이며, **조사**의 하위 메뉴는 **사건·이벤트·트래픽·탐지·대응 조치**입니다. 기존 침투 테스트 작업은 **레드팀 모드**에 그대로 남습니다. 두 모드는 로그인과 모델 설정을 공유하지만, 블루팀의 자산·이벤트·규칙·경보·사건은 레드팀의 공격 작업 그래프와 별도로 저장됩니다.
 
-세 메뉴의 이름은 레드팀과 대응하지만 의미와 데이터 원본은 분리됩니다. 블루팀 **도구 실행**은 셸·네트워크 명령 목록이 아니라 저장된 증거만 읽는 방어 분석 실행 기록입니다. **자산 동기화**는 레드팀 공격 범위를 가져오지 않고 블루팀 HTTP 이벤트 소스와 자산별 최소 권한 수집기를 관리합니다. **작업 공간**은 레드팀 작업 파일시스템을 열지 않는 사건 중심 허브로, 블루팀 사건·조사 작업·자산으로만 이동합니다.
+세 메뉴의 이름은 레드팀과 대응하지만 데이터 원본은 분리됩니다. 블루팀 **도구 실행**은 셸·네트워크 명령 목록이 아니라 저장된 증거만 읽는 방어 분석 실행 기록입니다. **자산 동기화**는 레드팀 공격 범위를 가져오지 않고 블루팀 HTTP 이벤트 소스와 자산별 최소 권한 수집기를 관리합니다. **작업 공간**은 블루팀 전용 파일 저장소로, 레드팀과 같은 파일 탐색·텍스트 편집·폴더 생성·업로드·다운로드·삭제 기능을 제공합니다. 사건 증거 및 작업 기록과 자동으로 연결되거나 블루팀 분석 에이전트에 파일 도구를 제공하지는 않습니다. 저장 위치는 서버 데이터 디렉터리의 형제 디렉터리인 `<data>-blue-workspace`입니다. Docker Compose에서는 프로젝트의 `blue-workspace/`가 `/app/data-blue-workspace`에 마운트됩니다. 백업할 때 `data/`, `blue-workspace/`, PostgreSQL 데이터를 함께 보존하세요. 별도 배포에서도 이 경로를 영속 볼륨에 마운트해야 합니다.
 
 ## 시작하기
 
@@ -164,6 +164,7 @@ AI의 대응 권고는 자동으로 조치 요청이 되지 않습니다. 조사
 | AI 분석 시작·기록 | `POST /api/blue/cases/{id}/analyze` (선택적 `event_ids`, `alert_ids`), `GET /api/blue/cases/{id}/analyses`, `GET /api/blue/analyses/{id}` |
 | 대응 제안·결정·결과 기록 | `GET /api/blue/actions`, `GET, POST /api/blue/cases/{id}/actions`, `POST /api/blue/actions/{id}/decision`, `POST /api/blue/actions/{id}/complete` |
 | 블루팀 LLM 기록 | `GET /api/blue/llm/records`, `GET /api/blue/llm/records/{id}` |
+| 블루팀 파일 작업 공간 | `GET /api/blue/workspace/list`, `GET /api/blue/workspace/read`, `POST /api/blue/workspace/write`, `POST /api/blue/workspace/mkdir`, `DELETE /api/blue/workspace/delete`, `GET /api/blue/workspace/download`, `POST /api/blue/workspace/upload` |
 
 사건·이벤트·경보·작업 목록은 `q` 검색어를 페이지 처리 전에 적용합니다. Markdown 보고서는 브라우저에서 관련 API를 조회해 만들며 별도의 보고서 생성 API는 없습니다. 설계 배경과 데이터 경계는 [블루팀 아키텍처](blue-team-architecture.md)를 참고하세요.
 

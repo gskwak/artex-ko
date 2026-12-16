@@ -34,7 +34,7 @@ const copy = {
       title: "Blue Team workspace",
       description: "Red Team workspace files are separate from Blue Team investigations.",
       detail:
-        "Use Cases to organize evidence and Tasks to track defensive analysis. A separate Blue Team file workspace is not yet available.",
+        "Browse, edit, upload, download, and organize files in the separate Blue Team workspace. Files are not automatically attached to cases.",
       link: "View cases",
       href: "/blue/cases",
     },
@@ -60,7 +60,7 @@ const copy = {
       title: "블루팀 작업 공간",
       description: "레드팀 작업 공간 파일은 블루팀 조사와 별개입니다.",
       detail:
-        "사건에서 증거를 정리하고 작업에서 방어 분석을 추적하세요. 블루팀 전용 파일 작업 공간은 아직 제공되지 않습니다.",
+        "블루팀 전용 작업 공간에서 파일을 탐색·편집·업로드·다운로드하고 폴더를 관리할 수 있습니다. 파일은 사건에 자동 연결되지 않습니다.",
       link: "사건 보기",
       href: "/blue/cases",
     },
@@ -84,7 +84,7 @@ const copy = {
     workspace: {
       title: "蓝队工作区",
       description: "红队工作区文件与蓝队调查分开。",
-      detail: "请在案件中整理证据，在任务中跟踪防御分析。蓝队独立文件工作区尚不可用。",
+      detail: "可在独立的蓝队工作区浏览、编辑、上传、下载和整理文件。文件不会自动关联到案件。",
       link: "查看案件",
       href: "/blue/cases",
     },
@@ -110,7 +110,7 @@ const copy = {
       title: "Espacio de trabajo del equipo azul",
       description: "Los archivos del equipo rojo están separados de las investigaciones del equipo azul.",
       detail:
-        "Organice las pruebas en Casos y siga el análisis defensivo en Tareas. Aún no hay un espacio de archivos independiente para el equipo azul.",
+        "Explore, edite, cargue, descargue y organice archivos en el espacio independiente del equipo azul. Los archivos no se vinculan automáticamente a los casos.",
       link: "Ver casos",
       href: "/blue/cases",
     },

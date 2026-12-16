@@ -1647,6 +1647,8 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   // fall through to the {ok:true} write handler below) ──
   if (path === "/workspace/list") return D.workspaceList(q.get("path") ?? "");
   if (path === "/workspace/read") return D.workspaceRead(q.get("path") ?? "");
+  if (path === "/blue/workspace/list") return { path: q.get("path") ?? "", entries: [] };
+  if (path === "/blue/workspace/read") return { path: q.get("path") ?? "", size: 0, binary: false, content: "" };
 
   // ── stats ──
   if (path === "/stats") {

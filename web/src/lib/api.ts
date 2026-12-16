@@ -158,6 +158,53 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   return r.json();
 }
 
+function workspaceApiFor(prefix: string) {
+  return {
+    workspaceList: (path = "") => get<WorkspaceListing>(`${prefix}/list?path=${encodeURIComponent(path)}`),
+    workspaceRead: (path: string) => get<WorkspaceFile>(`${prefix}/read?path=${encodeURIComponent(path)}`),
+    workspaceWrite: (path: string, content: string) =>
+      post<{ ok: boolean; path: string }>(`${prefix}/write`, { path, content }),
+    workspaceMkdir: (path: string) => post<{ ok: boolean; path: string }>(`${prefix}/mkdir`, { path }),
+    workspaceDelete: (path: string) => del<{ ok: boolean }>(`${prefix}/delete?path=${encodeURIComponent(path)}`),
+    workspaceUpload: async (dir: string, files: File[]) => {
+      if (MOCK) return { uploaded: files.length };
+      const fd = new FormData();
+      for (const f of files) fd.append("file", f);
+      const token = getToken();
+      const r = await fetch(`/api${prefix}/upload?path=${encodeURIComponent(dir)}`, {
+        method: "POST",
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: fd,
+      });
+      if (!r.ok) throw new Error(`업로드 실패: ${r.status}`);
+      return r.json() as Promise<{ uploaded: number }>;
+    },
+    workspaceDownload: async (path: string) => {
+      let blob: Blob;
+      if (MOCK) {
+        blob = new Blob([`(demo) ${path} 의 다운로드 내용 예시입니다.`], { type: "text/plain" });
+      } else {
+        const token = getToken();
+        const r = await fetch(`/api${prefix}/download?path=${encodeURIComponent(path)}`, {
+          headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        });
+        if (!r.ok) throw new Error(`다운로드 실패: ${r.status}`);
+        blob = await r.blob();
+      }
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = path.split("/").pop() || "download";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    },
+  };
+}
+
+export const blueWorkspaceApi = workspaceApiFor("/blue/workspace");
+
 // sseUrl builds a URL for Server-Sent Events streams.
 //
 // Production (static export / Docker): the Go backend serves the web UI *and* the
@@ -448,47 +495,8 @@ export const api = {
   // Intents, facts, and findings linked to an asset in this task (for the coverage graph node drawer).
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 
-  // ---- workspace file manager (workDir) ----
-  workspaceList: (path = "") => get<WorkspaceListing>(`/workspace/list?path=${encodeURIComponent(path)}`),
-  workspaceRead: (path: string) => get<WorkspaceFile>(`/workspace/read?path=${encodeURIComponent(path)}`),
-  workspaceWrite: (path: string, content: string) =>
-    post<{ ok: boolean; path: string }>(`/workspace/write`, { path, content }),
-  workspaceMkdir: (path: string) => post<{ ok: boolean; path: string }>(`/workspace/mkdir`, { path }),
-  workspaceDelete: (path: string) => del<{ ok: boolean }>(`/workspace/delete?path=${encodeURIComponent(path)}`),
-  workspaceUpload: async (dir: string, files: File[]) => {
-    if (MOCK) return { uploaded: files.length };
-    const fd = new FormData();
-    for (const f of files) fd.append("file", f);
-    const token = getToken();
-    const r = await fetch(`/api/workspace/upload?path=${encodeURIComponent(dir)}`, {
-      method: "POST",
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      body: fd,
-    });
-    if (!r.ok) throw new Error(`업로드 실패: ${r.status}`);
-    return r.json() as Promise<{ uploaded: number }>;
-  },
-  workspaceDownload: async (path: string) => {
-    let blob: Blob;
-    if (MOCK) {
-      blob = new Blob([`(demo) ${path} 의 다운로드 내용 예시입니다.`], { type: "text/plain" });
-    } else {
-      const token = getToken();
-      const r = await fetch(`/api/workspace/download?path=${encodeURIComponent(path)}`, {
-        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
-      if (!r.ok) throw new Error(`다운로드 실패: ${r.status}`);
-      blob = await r.blob();
-    }
-    const objUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = objUrl;
-    a.download = path.split("/").pop() || "download";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(objUrl);
-  },
+  // ---- workspace file manager (existing Red Team data directory) ----
+  ...workspaceApiFor("/workspace"),
 
   // ---- assets ----
   // Server-side paginated: pass limit/offset, get back the page + full match total.

@@ -13,10 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-// Workspace file manager — browse / view / edit / download / upload / delete the
-// shared work dir (s.m.dir), where all agents write their artifacts. Every path is
-// confined to the work dir root (traversal via ".." is neutralised). All routes sit
-// behind requireAuth (see Handler()).
+// Workspace file manager. Red uses the existing data directory; Blue uses a
+// sibling directory so its files never appear in Red's directory listing.
 
 const (
 	maxWorkspaceRead   = 2 << 20   // 2 MiB: files bigger than this aren't inlined for view/edit (download instead)
@@ -41,20 +39,49 @@ const (
 // wsResolve maps a user-supplied relative path to an absolute path INSIDE the work
 // dir. It returns ok=false if the path would escape the root. filepath.Clean on a
 // rooted copy collapses any ".." so nothing can climb above the root.
+func (s *Server) wsRoot(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, "/api/blue/workspace/") {
+		return filepath.Clean(s.m.dir) + "-blue-workspace"
+	}
+	return filepath.Clean(s.m.dir)
+}
+
 func (s *Server) wsResolve(rel string) (string, bool) {
-	base := filepath.Clean(s.m.dir)
+	return wsResolveAt(s.m.dir, rel)
+}
+
+func wsResolveAt(root, rel string) (string, bool) {
+	base := filepath.Clean(root)
 	rel = strings.TrimPrefix(strings.TrimSpace(rel), "/")
 	clean := filepath.Clean("/" + rel) // e.g. "/a/../../etc" → "/etc" (still rooted at "/")
 	abs := filepath.Clean(filepath.Join(base, clean))
 	if abs != base && !strings.HasPrefix(abs, base+string(os.PathSeparator)) {
 		return "", false
 	}
+	// Reject links in every existing component. Otherwise a link inside either
+	// workspace could point into the other workspace or outside both roots.
+	for current := abs; ; current = filepath.Dir(current) {
+		info, err := os.Lstat(current)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", false
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return "", false
+		}
+		if current == base {
+			break
+		}
+	}
 	return abs, true
 }
 
 // wsRel renders an absolute path back as a workspace-relative path (forward slashes).
 func (s *Server) wsRel(abs string) string {
-	base := filepath.Clean(s.m.dir)
+	return wsRelAt(s.m.dir, abs)
+}
+
+func wsRelAt(root, abs string) string {
+	base := filepath.Clean(root)
 	rel, err := filepath.Rel(base, abs)
 	if err != nil || rel == "." {
 		return ""
@@ -72,7 +99,12 @@ type wsEntry struct {
 
 // GET /api/workspace/list?path=<rel>
 func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
-	abs, ok := s.wsResolve(r.URL.Query().Get("path"))
+	root := s.wsRoot(r)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	abs, ok := wsResolveAt(root, r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, errWsIllegalPath)
 		return
@@ -99,7 +131,7 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, wsEntry{
 			Name:  e.Name(),
-			Path:  s.wsRel(filepath.Join(abs, e.Name())),
+			Path:  wsRelAt(root, filepath.Join(abs, e.Name())),
 			Dir:   e.IsDir(),
 			Size:  info.Size(),
 			MTime: info.ModTime().UnixMilli(),
@@ -112,13 +144,14 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
-	writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "entries": out})
+	writeJSON(w, 200, map[string]any{"path": wsRelAt(root, abs), "entries": out})
 }
 
 // GET /api/workspace/read?path=<rel> — inline text for view/edit. Binary or oversize
 // files return {binary:true}/{too_large:true} with no content (use download instead).
 func (s *Server) wsRead(w http.ResponseWriter, r *http.Request) {
-	abs, ok := s.wsResolve(r.URL.Query().Get("path"))
+	root := s.wsRoot(r)
+	abs, ok := wsResolveAt(root, r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, errWsIllegalPath)
 		return
@@ -133,7 +166,7 @@ func (s *Server) wsRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fi.Size() > maxWorkspaceRead {
-		writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "size": fi.Size(), "too_large": true, "binary": true})
+		writeJSON(w, 200, map[string]any{"path": wsRelAt(root, abs), "size": fi.Size(), "too_large": true, "binary": true})
 		return
 	}
 	data, err := os.ReadFile(abs)
@@ -142,14 +175,15 @@ func (s *Server) wsRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "size": fi.Size(), "binary": true})
+		writeJSON(w, 200, map[string]any{"path": wsRelAt(root, abs), "size": fi.Size(), "binary": true})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "size": fi.Size(), "binary": false, "content": string(data)})
+	writeJSON(w, 200, map[string]any{"path": wsRelAt(root, abs), "size": fi.Size(), "binary": false, "content": string(data)})
 }
 
 // POST /api/workspace/write  {path, content} — create/overwrite a text file.
 func (s *Server) wsWrite(w http.ResponseWriter, r *http.Request) {
+	root := s.wsRoot(r)
 	var req struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
@@ -158,8 +192,8 @@ func (s *Server) wsWrite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	abs, ok := s.wsResolve(req.Path)
-	if !ok || abs == filepath.Clean(s.m.dir) {
+	abs, ok := wsResolveAt(root, req.Path)
+	if !ok || abs == root {
 		writeErr(w, 400, errWsIllegalPath)
 		return
 	}
@@ -175,11 +209,12 @@ func (s *Server) wsWrite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "path": s.wsRel(abs)})
+	writeJSON(w, 200, map[string]any{"ok": true, "path": wsRelAt(root, abs)})
 }
 
 // POST /api/workspace/mkdir  {path}
 func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
+	root := s.wsRoot(r)
 	var req struct {
 		Path string `json:"path"`
 	}
@@ -187,8 +222,8 @@ func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	abs, ok := s.wsResolve(req.Path)
-	if !ok || abs == filepath.Clean(s.m.dir) {
+	abs, ok := wsResolveAt(root, req.Path)
+	if !ok || abs == root {
 		writeErr(w, 400, errWsIllegalPath)
 		return
 	}
@@ -196,18 +231,19 @@ func (s *Server) wsMkdir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "path": s.wsRel(abs)})
+	writeJSON(w, 200, map[string]any{"ok": true, "path": wsRelAt(root, abs)})
 }
 
 // DELETE /api/workspace/delete?path=<rel> — removes a file or a directory tree
 // (confined to the work dir; the root itself can't be deleted).
 func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
-	abs, ok := s.wsResolve(r.URL.Query().Get("path"))
+	root := s.wsRoot(r)
+	abs, ok := wsResolveAt(root, r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, errWsIllegalPath)
 		return
 	}
-	if abs == filepath.Clean(s.m.dir) {
+	if abs == root {
 		writeErr(w, 400, errWsCannotDeleteRoot)
 		return
 	}
@@ -224,7 +260,7 @@ func (s *Server) wsDelete(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/workspace/download?path=<rel> — stream a file as an attachment.
 func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
-	abs, ok := s.wsResolve(r.URL.Query().Get("path"))
+	abs, ok := wsResolveAt(s.wsRoot(r), r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, errWsIllegalPath)
 		return
@@ -242,7 +278,8 @@ func (s *Server) wsDownload(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/workspace/upload?path=<dir> — multipart form field "file" (one or more).
 func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
-	dirAbs, ok := s.wsResolve(r.URL.Query().Get("path"))
+	root := s.wsRoot(r)
+	dirAbs, ok := wsResolveAt(root, r.URL.Query().Get("path"))
 	if !ok {
 		writeErr(w, 400, errWsIllegalPath)
 		return
@@ -267,7 +304,7 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 		if name == "" || name == "." || name == ".." {
 			continue
 		}
-		destAbs, okd := s.wsResolve(filepath.Join(s.wsRel(dirAbs), name))
+		destAbs, okd := wsResolveAt(root, filepath.Join(wsRelAt(root, dirAbs), name))
 		if !okd {
 			continue
 		}

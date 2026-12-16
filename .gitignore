@@ -1,5 +1,6 @@
 # backend
 /data/
+/blue-workspace/
 *.db
 *.db-wal
 *.db-shm
