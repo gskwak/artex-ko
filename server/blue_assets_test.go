@@ -36,6 +36,7 @@ func TestBlueAssetsRequireJWT(t *testing.T) {
 		{http.MethodDelete, "/api/blue/assets/1/agent", nil},
 		{http.MethodGet, "/api/blue/assets/1/collection/log", nil},
 		{http.MethodPut, "/api/blue/assets/1/collection/log", map[string]any{"spec": map[string]any{}}},
+		{http.MethodPost, "/api/blue/agent/traffic", map[string]any{"events": []any{}}},
 	} {
 		blueAPIRequest(t, h, "", tc.method, tc.path, tc.body, http.StatusUnauthorized, nil)
 	}

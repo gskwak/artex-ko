@@ -185,7 +185,7 @@ export function BlueAssetAgentPanel({ asset, locale }: { asset: BlueAsset; local
   let command = "";
   if (secret?.kind === "token") command = `artex-collector enroll --server ${server} --token ${secret.value}`;
   else if (secret?.value) command = `artex-collector credential --value ${secret.value}`;
-  let agentStateLabel = t.offline;
+  let agentStateLabel: string = t.offline;
   if (agent?.status === "revoked") agentStateLabel = t.revoked;
   else if (agent?.online) agentStateLabel = t.online;
 

@@ -428,7 +428,7 @@ func extractToken(r *http.Request) string {
 func isBlueAgentPublicRoute(path string) bool {
 	switch path {
 	case "/api/blue/agent/enroll", "/api/blue/agent/heartbeat",
-		"/api/blue/agent/config", "/api/blue/agent/logs":
+		"/api/blue/agent/config", "/api/blue/agent/logs", "/api/blue/agent/traffic":
 		return true
 	}
 	return false

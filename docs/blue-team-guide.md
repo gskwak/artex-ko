@@ -31,7 +31,7 @@ API에서는 `GET, POST /api/blue/assets`로 목록·등록, `GET, PATCH /api/bl
 
 자산별 수집기 연결을 위한 서버 API가 제공됩니다. 관리자가 `POST /api/blue/assets/{id}/enrollment-tokens`를 호출하면 30분 동안 유효한 1회용 등록 토큰이 반환됩니다. 수집기는 이 토큰을 `POST /api/blue/agent/enroll`에 보내 자산 전용 자격증명을 한 번 발급받습니다. 서버에는 토큰과 자격증명의 원문이 아닌 해시만 저장됩니다.
 
-등록 뒤 수집기는 자격증명을 Bearer 토큰으로 사용해 `POST /api/blue/agent/heartbeat`, `GET /api/blue/agent/config`, `POST /api/blue/agent/logs`만 호출할 수 있습니다. 이 자격증명으로 관리자 API를 호출할 수 없습니다. 로그 전송은 한 요청에 최대 8 MiB·500건이며, 서버가 인증된 연결에서 `asset_id`를 결정하므로 요청 본문의 `asset_id`와 `case_id`는 사용하지 않습니다. 기존 HTTP JSONL pull 소스는 계속 원격의 `asset_id`를 신뢰하지 않습니다.
+등록 뒤 수집기는 자격증명을 Bearer 토큰으로 사용해 `POST /api/blue/agent/heartbeat`, `GET /api/blue/agent/config`, `POST /api/blue/agent/logs`, `POST /api/blue/agent/traffic`만 호출할 수 있습니다. 이 자격증명으로 관리자 API를 호출할 수 없습니다. 로그·트래픽 전송은 한 요청에 최대 8 MiB·500건이며, 서버가 인증된 연결에서 `asset_id`를 결정하므로 요청 본문의 `asset_id`와 `case_id`는 사용하지 않습니다. 트래픽 경로는 `network.flow`, `network.dns`, `network.http`, `network.tls` 이벤트만 허용합니다. 기존 HTTP JSONL pull 소스는 계속 원격의 `asset_id`를 신뢰하지 않습니다.
 
 관리자는 자산 상세의 **수집기 연결** 영역 또는 `GET /api/blue/assets/{id}/agent`로 연결 상태를 확인하고, 자격증명을 교체하거나 연결을 폐기할 수 있습니다. `GET, PUT /api/blue/assets/{id}/collection/{log|packet}`은 버전이 붙은 선언형 수집 설정을 조회·저장합니다. 명령·셸·스크립트 실행 필드는 거부됩니다.
 

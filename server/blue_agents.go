@@ -36,6 +36,7 @@ func (s *Server) registerBlueAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/blue/agent/heartbeat", s.blueAgentHeartbeat)
 	mux.HandleFunc("GET /api/blue/agent/config", s.blueAgentConfig)
 	mux.HandleFunc("POST /api/blue/agent/logs", s.blueAgentLogs)
+	mux.HandleFunc("POST /api/blue/agent/traffic", s.blueAgentTraffic)
 }
 
 func blueSecretHash(secret string) string {
@@ -223,6 +224,59 @@ func hasForbiddenCollectorKey(v any) bool {
 	return false
 }
 
+func validateBlueCollectionSpec(kind string, raw json.RawMessage) error {
+	switch kind {
+	case "log":
+		var spec struct {
+			Inputs    []json.RawMessage `json:"inputs"`
+			BatchSize int               `json:"batch_size"`
+		}
+		if err := json.Unmarshal(raw, &spec); err != nil {
+			return err
+		}
+		if len(spec.Inputs) > 100 {
+			return errors.New("log collection accepts at most 100 inputs")
+		}
+		if spec.BatchSize < 0 || spec.BatchSize > maxBlueImportItems {
+			return errors.New("log batch_size must be between 1 and 500 when set")
+		}
+	case "packet":
+		var spec struct {
+			Interfaces     []string `json:"interfaces"`
+			BPF            string   `json:"bpf"`
+			Mode           string   `json:"mode"`
+			Payload        bool     `json:"payload"`
+			PayloadConsent bool     `json:"payload_consent"`
+			RingMinutes    int      `json:"ring_minutes"`
+			RingMB         int      `json:"ring_mb"`
+		}
+		if err := json.Unmarshal(raw, &spec); err != nil {
+			return err
+		}
+		if spec.Mode == "" {
+			spec.Mode = "metadata"
+		}
+		if spec.Mode != "metadata" && spec.Mode != "pcap_ring" {
+			return errors.New("packet mode must be metadata or pcap_ring")
+		}
+		if len(spec.Interfaces) > 64 || len(spec.BPF) > 2000 {
+			return errors.New("packet interfaces or BPF filter is too large")
+		}
+		for _, name := range spec.Interfaces {
+			if strings.TrimSpace(name) == "" || len(name) > 255 {
+				return errors.New("packet interface names must be 1..255 characters")
+			}
+		}
+		if spec.Payload && !spec.PayloadConsent {
+			return errors.New("payload capture requires payload_consent=true")
+		}
+		if spec.RingMinutes < 0 || spec.RingMinutes > 1440 || spec.RingMB < 0 || spec.RingMB > 10240 {
+			return errors.New("packet ring limits are out of range")
+		}
+	}
+	return nil
+}
+
 func (s *Server) bluePutCollectionConfig(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -249,6 +303,10 @@ func (s *Server) bluePutCollectionConfig(w http.ResponseWriter, r *http.Request)
 	}
 	if _, object := decoded.(map[string]any); !object || hasForbiddenCollectorKey(decoded) {
 		writeErr(w, http.StatusBadRequest, "spec must be declarative and cannot contain command execution fields")
+		return
+	}
+	if err := validateBlueCollectionSpec(kind, req.Spec); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid collection spec: "+err.Error())
 		return
 	}
 	c, err := pg.PutBlueCollectionConfig(r.Context(), assetID, kind, req.Spec)
@@ -400,6 +458,22 @@ func (s *Server) blueAgentConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) blueAgentLogs(w http.ResponseWriter, r *http.Request) {
+	s.blueAgentImport(w, r, false)
+}
+
+func (s *Server) blueAgentTraffic(w http.ResponseWriter, r *http.Request) {
+	s.blueAgentImport(w, r, true)
+}
+
+func validBlueAgentTrafficType(eventType string) bool {
+	switch eventType {
+	case "network.flow", "network.dns", "network.http", "network.tls":
+		return true
+	}
+	return false
+}
+
+func (s *Server) blueAgentImport(w http.ResponseWriter, r *http.Request, traffic bool) {
 	pg, agent, ok := s.authenticateBlueAgent(w, r)
 	if !ok {
 		return
@@ -429,7 +503,11 @@ func (s *Server) blueAgentLogs(w http.ResponseWriter, r *http.Request) {
 		ev.AssetID = &agent.AssetID
 		ev.Source = strings.TrimSpace(ev.Source)
 		if ev.Source == "" {
-			ev.Source = fmt.Sprintf("agent:%d", agent.AssetID)
+			if traffic {
+				ev.Source = fmt.Sprintf("agent:%d:traffic", agent.AssetID)
+			} else {
+				ev.Source = fmt.Sprintf("agent:%d", agent.AssetID)
+			}
 		}
 		ev.ExternalID = strings.TrimSpace(ev.ExternalID)
 		ev.EventType = strings.TrimSpace(ev.EventType)
@@ -440,6 +518,10 @@ func (s *Server) blueAgentLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		if ev.Source == "" || ev.EventType == "" || ev.Message == "" {
 			writeErr(w, http.StatusBadRequest, fmt.Sprintf("events[%d] requires event_type and message", i))
+			return
+		}
+		if traffic && !validBlueAgentTrafficType(ev.EventType) {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("events[%d] event_type must be network.flow, network.dns, network.http, or network.tls", i))
 			return
 		}
 		if len(ev.Source) > 200 || len(ev.ExternalID) > 500 || len(ev.EventType) > 200 || len(ev.Asset) > 500 || len(ev.Message) > 10000 {

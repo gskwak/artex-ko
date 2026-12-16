@@ -26,6 +26,7 @@ import { type BlueAsset, type BlueAssetActivity, type BlueAssetKind, blueAssetsA
 
 import { BlueEmpty, BlueError, BlueLoading, BluePageHeader, blueDate } from "../_components/blue-ui";
 import { BlueAssetAgentPanel } from "./blue-asset-agent-panel";
+import { BlueAssetCollectionPanel } from "./blue-asset-collection-panel";
 
 const PAGE_SIZE = 100;
 const KINDS: BlueAssetKind[] = ["host", "ip", "domain", "service", "application", "other"];
@@ -486,6 +487,7 @@ export default function BlueAssetsPage() {
                   </div>
                   <p className="text-xs text-muted-foreground">{t.archiveHelp}</p>
                   <BlueAssetAgentPanel asset={selected} locale={locale} />
+                  <BlueAssetCollectionPanel asset={selected} locale={locale} />
                   <div className="space-y-3 border-t pt-4">
                     <h2 className="font-semibold">{t.activity}</h2>
                     {activity && activity.cases.length + activity.events.length + activity.actions.length === 0 && (

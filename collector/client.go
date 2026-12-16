@@ -153,3 +153,10 @@ func (c *Client) SendLogs(ctx context.Context, events []Event) error {
 	}
 	return c.doJSON(ctx, http.MethodPost, "/api/blue/agent/logs", map[string]any{"events": events}, nil, true)
 }
+
+func (c *Client) SendTraffic(ctx context.Context, events []Event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	return c.doJSON(ctx, http.MethodPost, "/api/blue/agent/traffic", map[string]any{"events": events}, nil, true)
+}

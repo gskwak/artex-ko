@@ -39,6 +39,7 @@ All routes use the existing JWT middleware and JSON error conventions.
 | `POST /api/blue/agent/enroll` | Exchange a one-use token for an asset collector credential |
 | `POST /api/blue/agent/heartbeat`, `GET /api/blue/agent/config` | Report collector state and fetch approved settings |
 | `POST /api/blue/agent/logs` | Import an authenticated, asset-bound log batch and evaluate enabled rules |
+| `POST /api/blue/agent/traffic` | Import asset-bound flow, DNS, HTTP, or TLS metadata and evaluate enabled rules |
 | `GET, POST /api/blue/cases/{id}/assets`, `DELETE /api/blue/cases/{id}/assets/{assetID}` | Read or change explicit case links; event-derived links remain until the event changes |
 | `GET /api/blue/events`, `GET /api/blue/events/{id}` | Filter events by case or source, or read one event |
 | `POST /api/blue/events/import` | Import a bounded batch of normalized/raw events and evaluate enabled rules |
