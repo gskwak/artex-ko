@@ -4,7 +4,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon, FilterXIcon, RadioTowerIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -120,19 +120,19 @@ export default function BlueTrafficPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">{copy.title}</h1>
           <p className="text-sm text-muted-foreground">{copy.subtitle}</p>
         </div>
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          <span className="tabular-nums">
-            {copy.pagination} {total}
+        <div className="flex items-center gap-4 text-sm">
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/20 bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+            <RadioTowerIcon className="size-3.5" />
+            {tab === "logs" ? copy.networkLogs : copy.packetCaptures}
           </span>
-          <Button variant="outline" size="sm" onClick={() => setReload((value) => value + 1)} disabled={loading}>
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
-            {copy.refresh}
-          </Button>
+          <span className="text-xs text-muted-foreground">
+            {copy.pagination} <span className="tabular-nums">{total}</span>
+          </span>
         </div>
       </div>
       <Tabs value={tab} onValueChange={(value) => setTab(value as "logs" | "packets")}>
@@ -142,6 +142,10 @@ export default function BlueTrafficPage() {
         </TabsList>
         <TabsContent value={tab} className="mt-3 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" className="h-8" onClick={() => setReload((value) => value + 1)} disabled={loading}>
+              <RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
+              {copy.refresh}
+            </Button>
             <div className="relative max-w-sm flex-1">
               <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -152,30 +156,6 @@ export default function BlueTrafficPage() {
                 className="h-8 pl-8"
               />
             </div>
-            {tab === "logs" && (
-              <>
-                <Input
-                  aria-label={copy.sourceSearch}
-                  placeholder={copy.sourceSearch}
-                  value={source}
-                  onChange={(event) => setSource(event.target.value)}
-                  className="h-8 w-44"
-                />
-                <Select value={protocol} onValueChange={setProtocol}>
-                  <SelectTrigger size="sm" className="w-32" aria-label={copy.protocol}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">{copy.allProtocols}</SelectItem>
-                    {PROTOCOLS.map((value) => (
-                      <SelectItem key={value} value={value}>
-                        {value}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </>
-            )}
             <Select value={String(size)} onValueChange={(value) => setSize(Number(value))}>
               <SelectTrigger size="sm" className="w-28" aria-label={copy.pageSize}>
                 <SelectValue />
@@ -217,15 +197,56 @@ export default function BlueTrafficPage() {
               </Button>
             </div>
           </div>
-          <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            {tab === "logs" ? copy.trafficHint : copy.packetHint}
+          <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1.5">
+            {tab === "logs" ? (
+              <>
+                <span className="pl-1 text-xs font-medium text-muted-foreground">{copy.source}</span>
+                <Input
+                  aria-label={copy.sourceSearch}
+                  placeholder={copy.sourceSearch}
+                  value={source}
+                  onChange={(event) => setSource(event.target.value)}
+                  className="h-8 w-44"
+                />
+                <Select value={protocol} onValueChange={setProtocol}>
+                  <SelectTrigger size="sm" className="w-32" aria-label={copy.protocol}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{copy.allProtocols}</SelectItem>
+                    {PROTOCOLS.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {value}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {(source || protocol !== "all") && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8"
+                    onClick={() => {
+                      setSource("");
+                      setProtocol("all");
+                    }}
+                  >
+                    <FilterXIcon className="size-3.5" />
+                    {copy.clearFilters}
+                  </Button>
+                )}
+              </>
+            ) : null}
+            <span className="text-xs text-muted-foreground">
+              {tab === "logs" ? copy.trafficHint : copy.packetHint}
+            </span>
             {tab === "logs" && (
-              <Button asChild variant="link" size="sm" className="ml-2 h-auto p-0">
+              <Button asChild variant="link" size="sm" className="h-auto p-0">
                 <Link href="/blue/events">{copy.importEvents}</Link>
               </Button>
             )}
           </div>
-          <Card className="flex h-[calc(100vh-16rem)] min-h-72 flex-col overflow-hidden py-0">
+          <Card className="flex h-[calc(100vh-15rem)] min-h-0 flex-col overflow-hidden py-0">
             <div className="min-h-0 flex-1 overflow-auto">
               <Table className={tab === "logs" ? "min-w-[980px]" : "min-w-[780px]"}>
                 <TableHeader className="sticky top-0 z-10 bg-card">

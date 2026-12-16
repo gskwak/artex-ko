@@ -58,6 +58,8 @@ func (s *Server) registerBlueRoutes(mux *http.ServeMux) {
 	s.registerBlueSuggestionRoutes(mux)
 	s.registerBlueValidationRoutes(mux)
 	mux.HandleFunc("GET /api/blue/overview", s.blueOverview)
+	mux.HandleFunc("GET /api/blue/dashboard/stats", s.blueDashboardStats)
+	mux.HandleFunc("GET /api/blue/dashboard/tokens", s.blueDashboardTokens)
 	mux.HandleFunc("GET /api/blue/tasks", s.blueListTasks)
 	mux.HandleFunc("POST /api/blue/tasks", s.blueCreateTask)
 	mux.HandleFunc("GET /api/blue/tasks/{id}", s.blueGetTask)

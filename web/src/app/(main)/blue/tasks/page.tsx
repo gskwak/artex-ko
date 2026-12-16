@@ -5,13 +5,14 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Eye, Pencil, Play, Plus, RefreshCw, Search, Square, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { TablePagination } from "@/components/table-pagination";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -82,6 +83,89 @@ function SortHead({
   );
 }
 
+function TaskTitleEditor({ task, onRename }: { task: BlueTask; onRename: (task: BlueTask, title: string) => Promise<void> }) {
+  const copy = useBlueTaskCopy();
+  const [editing, setEditing] = React.useState(false);
+  const [title, setTitle] = React.useState(task.title);
+  const [saving, setSaving] = React.useState(false);
+  const cancelRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!editing) setTitle(task.title);
+  }, [editing, task.title]);
+
+  async function finish() {
+    if (cancelRef.current) {
+      cancelRef.current = false;
+      setTitle(task.title);
+      setEditing(false);
+      return;
+    }
+    const next = title.trim();
+    if (!next || next === task.title) {
+      setTitle(task.title);
+      setEditing(false);
+      return;
+    }
+    setSaving(true);
+    try {
+      await onRename(task, next);
+      setEditing(false);
+    } catch {
+      setTitle(task.title);
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+      {editing ? (
+        <Input
+          value={title}
+          maxLength={240}
+          autoFocus
+          disabled={saving}
+          aria-label={`${copy.taskTitle} #${task.id}`}
+          className="h-7 min-w-28 max-w-48 px-2 font-medium"
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setTitle(event.target.value)}
+          onBlur={() => void finish()}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              event.currentTarget.blur();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              cancelRef.current = true;
+              event.currentTarget.blur();
+            }
+          }}
+        />
+      ) : (
+        <>
+          <Link href={`/blue/tasks/detail?id=${task.id}`} className="block min-w-0 truncate hover:underline" title={task.title}>
+            {task.title}
+          </Link>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="shrink-0 opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
+            aria-label={`${copy.taskTitle} #${task.id}`}
+            title={copy.save}
+            disabled={task.status === "in_progress" && Boolean(task.analysis_run_id)}
+            onClick={() => setEditing(true)}
+          >
+            <Pencil />
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function BlueTasksPage() {
   const router = useRouter();
   const copy = useBlueTaskCopy();
@@ -107,6 +191,9 @@ export default function BlueTasksPage() {
   const [description, setDescription] = React.useState("");
   const [caseID, setCaseID] = React.useState("");
   const [priority, setPriority] = React.useState<BlueTaskPriority>("medium");
+  const [selectedIds, setSelectedIds] = React.useState<Set<number>>(new Set());
+  const [batchUpdating, setBatchUpdating] = React.useState(false);
+  const [actingID, setActingID] = React.useState<number | null>(null);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 250);
@@ -149,6 +236,7 @@ export default function BlueTasksPage() {
   React.useEffect(() => {
     setTasks([]);
     setPage(1);
+    setSelectedIds(new Set());
     void load();
   }, [load]);
 
@@ -207,6 +295,77 @@ export default function BlueTasksPage() {
 
   const caseNames = React.useMemo(() => new Map(cases.map((item) => [item.id, item.title])), [cases]);
   const shown = tasks.slice((page - 1) * pageSize, page * pageSize);
+  const selectedTasks = tasks.filter((task) => selectedIds.has(task.id));
+  const completable = selectedTasks.filter(
+    (task) => task.status !== "completed" && !(task.status === "in_progress" && task.analysis_run_id),
+  );
+  const reopenable = selectedTasks.filter((task) => task.status === "completed");
+  const headerChecked = shown.length > 0 && shown.every((task) => selectedIds.has(task.id));
+
+  function toggleSelected(id: number, checked: boolean) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function toggleSelectedPage(checked: boolean) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      for (const task of shown) {
+        if (checked) next.add(task.id);
+        else next.delete(task.id);
+      }
+      return next;
+    });
+  }
+
+  async function updateSelected(status: "open" | "completed", targets: BlueTask[]) {
+    if (batchUpdating || targets.length === 0) return;
+    setBatchUpdating(true);
+    const results = await Promise.allSettled(targets.map((task) => blueTaskApi.update(task.id, { status })));
+    const failed = results.filter((result) => result.status === "rejected").length;
+    const succeeded = results.length - failed;
+    if (succeeded) toast.success(`${copy.saved} (${succeeded})`);
+    if (failed) toast.error(`${copy.saveFailed} (${failed})`);
+    setSelectedIds(new Set());
+    await load();
+    setBatchUpdating(false);
+  }
+
+  async function renameTask(task: BlueTask, title: string) {
+    try {
+      const updated = await blueTaskApi.update(task.id, { title });
+      setTasks((current) => current.map((item) => (item.id === task.id ? updated : item)));
+      toast.success(copy.saved);
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : copy.saveFailed);
+      throw cause;
+    }
+  }
+
+  async function controlTask(task: BlueTask) {
+    if (actingID !== null) return;
+    const active = task.status === "in_progress" && Boolean(task.analysis_run_id);
+    if (!active && !task.case_id) return;
+    setActingID(task.id);
+    try {
+      if (active) {
+        await blueTaskApi.stop(task.id);
+        toast.success(copy.stopped);
+      } else {
+        await blueTaskApi.run(task.id);
+        toast.success(copy.runQueued);
+      }
+      await load();
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : active ? copy.stopFailed : copy.runFailed);
+    } finally {
+      setActingID(null);
+    }
+  }
 
   function sortBy(field: SortField) {
     if (field === sortField) {
@@ -286,6 +445,22 @@ export default function BlueTasksPage() {
               {tasks.length}
               {hasMore ? "+" : ""}
             </span>
+            {selectedIds.size > 0 && (
+              <>
+                <span className="text-xs tabular-nums">{copy.selected} {selectedIds.size}</span>
+                <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>{copy.clearSelection}</Button>
+                {completable.length > 0 && (
+                  <Button size="sm" variant="outline" disabled={batchUpdating} onClick={() => void updateSelected("completed", completable)}>
+                    {copy.completed} ({completable.length})
+                  </Button>
+                )}
+                {reopenable.length > 0 && (
+                  <Button size="sm" variant="outline" disabled={batchUpdating} onClick={() => void updateSelected("open", reopenable)}>
+                    {copy.open} ({reopenable.length})
+                  </Button>
+                )}
+              </>
+            )}
             <div className="ml-auto flex items-center gap-2">
               <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
                 <RefreshCw className={loading ? "animate-spin" : ""} />
@@ -396,6 +571,9 @@ export default function BlueTasksPage() {
             <Table className="**:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
               <TableHeader className="[&_tr]:border-t">
                 <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox checked={headerChecked} onCheckedChange={(checked) => toggleSelectedPage(checked === true)} aria-label={copy.selectPage} />
+                  </TableHead>
                   <SortHead field="id" label="ID" activeField={sortField} direction={sortDirection} onSort={sortBy} />
                   <SortHead
                     field="title"
@@ -432,16 +610,13 @@ export default function BlueTasksPage() {
               </TableHeader>
               <TableBody>
                 {shown.map((task) => (
-                  <TableRow key={task.id}>
-                    <TableCell className="font-mono text-muted-foreground text-xs">{task.id}</TableCell>
+                  <TableRow key={task.id} className="group border-border/60" data-state={selectedIds.has(task.id) ? "selected" : undefined}>
+                    <TableCell>
+                      <Checkbox checked={selectedIds.has(task.id)} onCheckedChange={(checked) => toggleSelected(task.id, checked === true)} aria-label={`${copy.selectTask} #${task.id}`} />
+                    </TableCell>
+                    <TableCell><code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{task.id}</code></TableCell>
                     <TableCell className="max-w-52 font-medium">
-                      <Link
-                        href={`/blue/tasks/detail?id=${task.id}`}
-                        className="block truncate hover:underline"
-                        title={task.title}
-                      >
-                        {task.title}
-                      </Link>
+                      <TaskTitleEditor task={task} onRename={renameTask} />
                     </TableCell>
                     <TableCell
                       className="max-w-64 truncate text-muted-foreground"
@@ -461,12 +636,23 @@ export default function BlueTasksPage() {
                       <Badge variant="outline">{blueTaskPriorityLabel(task.priority, copy)}</Badge>
                     </TableCell>
                     <TableCell className="text-muted-foreground text-xs">{blueDate(task.updated_at, locale)}</TableCell>
-                    <TableCell className="text-right">
-                      <Button asChild variant="ghost" size="icon-sm" aria-label={`${copy.taskTitle} #${task.id}`}>
-                        <Link href={`/blue/tasks/detail?id=${task.id}`}>
-                          <ArrowRight />
-                        </Link>
-                      </Button>
+                    <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_hsl(var(--border))] group-hover:bg-muted/50">
+                      <div className="flex items-center justify-end gap-0.5">
+                        <Button asChild variant="ghost" size="icon" aria-label={`${copy.taskTitle} #${task.id}`} title={copy.taskTitle}>
+                          <Link href={`/blue/tasks/detail?id=${task.id}`}><Eye /></Link>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={task.status === "in_progress" && task.analysis_run_id ? copy.stop : copy.run}
+                          title={task.status === "in_progress" && task.analysis_run_id ? copy.stop : task.case_id ? copy.run : copy.runNeedsCase}
+                          disabled={actingID !== null || (!task.case_id && !(task.status === "in_progress" && task.analysis_run_id))}
+                          onClick={() => void controlTask(task)}
+                        >
+                          {task.status === "in_progress" && task.analysis_run_id ? <Square /> : <Play />}
+                        </Button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}

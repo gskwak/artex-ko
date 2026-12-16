@@ -1,6 +1,8 @@
 import { blueRequest } from "@/lib/blue-api";
 import type { Activity, Conversation } from "@/lib/types";
 
+export type BlueChatAttachment = { name: string; content: string; size: number };
+
 type MessagesPage = {
   items: Activity[];
   cursor: number;
@@ -46,10 +48,11 @@ export const blueChatApi = {
     message: string,
     caseID?: number | null,
     evidence?: { event_ids?: number[]; alert_ids?: number[] },
+    attachments?: BlueChatAttachment[],
   ) =>
     blueRequest<{ status: string }>(
       `/conversations/${id}/messages`,
-      body("POST", { message, case_id: caseID, ...evidence }),
+      body("POST", { message, case_id: caseID, ...evidence, attachments }),
     ),
   stop: (id: number) => blueRequest<{ status: string }>(`/conversations/${id}/stop`, body("POST", {})),
 };

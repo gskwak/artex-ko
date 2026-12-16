@@ -4,7 +4,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { Archive, BuildingIcon, GlobeIcon, HardDriveIcon, Plus, RefreshCw, ServerIcon, ShieldIcon } from "lucide-react";
+import { Archive, BuildingIcon, GlobeIcon, HardDriveIcon, RefreshCw, ServerIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
@@ -51,9 +51,7 @@ const copy = {
   en: {
     title: "Assets",
     total: "Total assets",
-    add: "Add asset",
     addCompany: "Add company",
-    registerAsset: "Register asset",
     companies: "Companies",
     company: "Company",
     unassigned: "Unassigned",
@@ -122,9 +120,7 @@ const copy = {
   ko: {
     title: "자산",
     total: "전체 자산",
-    add: "자산 추가",
     addCompany: "기업 추가",
-    registerAsset: "자산 등록",
     companies: "기업",
     company: "기업",
     unassigned: "미지정",
@@ -193,9 +189,7 @@ const copy = {
   zh: {
     title: "资产",
     total: "资产总数",
-    add: "添加资产",
     addCompany: "添加企业",
-    registerAsset: "登记资产",
     companies: "企业",
     company: "企业",
     unassigned: "未分配",
@@ -257,9 +251,7 @@ const copy = {
   es: {
     title: "Activos",
     total: "Activos totales",
-    add: "Añadir activo",
     addCompany: "Añadir empresa",
-    registerAsset: "Registrar activo",
     companies: "Empresas",
     company: "Empresa",
     unassigned: "Sin asignar",
@@ -342,7 +334,7 @@ export default function BlueAssetsPage() {
   const [query, setQuery] = React.useState("");
   const [searchError, setSearchError] = React.useState("");
   const [status, setStatus] = React.useState<"all" | "active" | "archived">("all");
-  const [tab, setTab] = React.useState<"company" | "all" | BlueAssetKind>("company");
+  const [tab, setTab] = React.useState<"company" | BlueAssetKind>("company");
   const [page, setPage] = React.useState(0);
   const [size, setSize] = React.useState(50);
   const [selectedIds, setSelectedIds] = React.useState<Set<number>>(new Set());
@@ -375,7 +367,7 @@ export default function BlueAssetsPage() {
     Promise.all([
       blueAssetsApi.list({
         ...filters,
-        kind: tab === "company" || tab === "all" ? undefined : tab,
+        kind: tab === "company" ? undefined : tab,
         limit: size,
         offset: page * size,
       }),
@@ -408,7 +400,7 @@ export default function BlueAssetsPage() {
   }, [query, status, tab, page, size, reload, t.failed]);
 
   const visibleAssets = assets;
-  const tabTotal = tab === "all" ? total : tab === "company" ? companies.length : (counts[tab] ?? 0);
+  const tabTotal = tab === "company" ? companies.length : (counts[tab] ?? 0);
   const parsedScope = React.useMemo(() => parseCompanyScopeText(scopeText), [scopeText]);
   const invalidBlueScope =
     parsedScope.errors.length > 0 || parsedScope.rules.some((rule) => !["domain", "ip", "cidr"].includes(rule.kind));
@@ -435,25 +427,21 @@ export default function BlueAssetsPage() {
     if (raw && /^\d+$/.test(raw)) void selectAsset(Number(raw));
   }, [selectAsset]);
 
-  function openForm(asset?: BlueAsset, companyID?: number) {
-    setEditing(asset ?? null);
-    setForm(
-      asset
-        ? {
-            kind: asset.kind,
-            identifier: asset.identifier,
-            label: asset.label,
-            notes: asset.notes,
-            companyId: asset.company_id ? String(asset.company_id) : "",
-          }
-        : { ...blankForm, companyId: companyID ? String(companyID) : "" },
-    );
+  function openForm(asset: BlueAsset) {
+    setEditing(asset);
+    setForm({
+      kind: asset.kind,
+      identifier: asset.identifier,
+      label: asset.label,
+      notes: asset.notes,
+      companyId: asset.company_id ? String(asset.company_id) : "",
+    });
     setFormOpen(true);
   }
 
   async function saveAsset(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!form.identifier.trim() || !form.label.trim()) return;
+    if (!editing || !form.identifier.trim() || !form.label.trim()) return;
     setSaving(true);
     try {
       const payload = {
@@ -462,16 +450,14 @@ export default function BlueAssetsPage() {
         label: form.label.trim(),
         notes: form.notes.trim(),
       };
-      const asset = editing
-        ? await blueAssetsApi.patch(editing.id, {
-            ...payload,
-            ...(form.companyId !== String(editing.company_id ?? "")
-              ? form.companyId
-                ? { company_id: Number(form.companyId) }
-                : { unassign_company: true }
-              : {}),
-          })
-        : await blueAssetsApi.create({ ...payload, ...(form.companyId ? { company_id: Number(form.companyId) } : {}) });
+      const asset = await blueAssetsApi.patch(editing.id, {
+        ...payload,
+        ...(form.companyId !== String(editing.company_id ?? "")
+          ? form.companyId
+            ? { company_id: Number(form.companyId) }
+            : { unassign_company: true }
+          : {}),
+      });
       setFormOpen(false);
       setReload((value) => value + 1);
       await selectAsset(asset.id);
@@ -601,11 +587,6 @@ export default function BlueAssetsPage() {
               {t.companies}
               <span className="ml-1 tabular-nums text-muted-foreground">{companies.length}</span>
             </TabsTrigger>
-            <TabsTrigger value="all">
-              <ShieldIcon className="size-3.5" />
-              {t.all}
-              <span className="ml-1 tabular-nums text-muted-foreground">{total}</span>
-            </TabsTrigger>
             {KINDS.map((item) => (
               <TabsTrigger key={item} value={item}>
                 {item === "domain" ? (
@@ -623,12 +604,6 @@ export default function BlueAssetsPage() {
         </div>
         {tab === "company" ? (
           <div className="flex min-h-0 flex-1 flex-col gap-2">
-            <div className="flex justify-end">
-              <Button variant="outline" size="sm" onClick={() => openForm()}>
-                <Plus className="size-4" />
-                {t.registerAsset}
-              </Button>
-            </div>
             <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
               <div className="min-h-0 flex-1 overflow-auto">
                 <Table>
@@ -669,9 +644,6 @@ export default function BlueAssetsPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1">
-                            <Button variant="ghost" size="sm" onClick={() => openForm(undefined, company.id)}>
-                              {t.registerAsset}
-                            </Button>
                             <Button
                               variant="outline"
                               size="sm"
@@ -755,10 +727,6 @@ export default function BlueAssetsPage() {
               <option value="active">{t.active}</option>
               <option value="archived">{t.archived}</option>
             </select>
-            <Button variant="outline" size="sm" onClick={() => openForm()}>
-              <Plus className="size-4" />
-              {t.registerAsset}
-            </Button>
           </div>
         )}
         {tab !== "company" && (
@@ -1033,7 +1001,7 @@ export default function BlueAssetsPage() {
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editing ? t.edit : t.add}</DialogTitle>
+            <DialogTitle>{t.edit}</DialogTitle>
             <DialogDescription>{t.description}</DialogDescription>
           </DialogHeader>
           <form className="space-y-4" onSubmit={(event) => void saveAsset(event)}>

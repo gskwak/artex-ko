@@ -10,11 +10,12 @@ import {
   Bell,
   ClipboardList,
   Clock3,
+  Network,
   type LucideIcon,
   RefreshCw,
   ShieldCheck,
-  ShieldQuestion,
   Target,
+  Zap,
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
@@ -22,12 +23,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { api } from "@/lib/api";
 import type { Locale } from "@/i18n/config";
 import { useActiveLocale } from "@/i18n/locale-store";
 import { type BlueAlert, type BlueCase, type BlueEvent, type BlueOverview, blueApi } from "@/lib/blue-api";
-import { useBlueCopy } from "@/lib/blue-copy";
+import { type BlueDashboardStats, type BlueTokenUsage, blueDashboardApi } from "@/lib/blue-dashboard-api";
+import { blueSeverityLabel, useBlueCopy } from "@/lib/blue-copy";
 import { type BlueTask, blueTaskApi } from "@/lib/blue-task-api";
 import { blueTaskPriorityLabel, blueTaskStatusLabel, useBlueTaskCopy } from "@/lib/blue-task-copy";
+import type { LLMProfile } from "@/lib/types";
 
 import {
   BlueAlertStatusBadge,
@@ -39,8 +43,42 @@ import {
 } from "../_components/blue-ui";
 
 const SAMPLE_LIMIT = 100;
+const emptyTokenUsage: BlueTokenUsage = { by_profile: [], daily: [] };
+
+function fmtTokens(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
+  return String(value);
+}
+
 const en = {
   activeTasks: "Active tasks",
+  taskActive: "Running",
+  taskBlocked: "Blocked",
+  taskCompleted: "Completed",
+  confirmedCases: "Confirmed cases",
+  assetNodes: "Asset nodes",
+  crossCaseShared: "Shared across investigations",
+  trafficExchanges: "Traffic exchanges",
+  packetCollecting: "Packet collectors online",
+  packetInactive: "No packet collector online",
+  tokenUsage: "Token usage",
+  tokenDetail: (input: string, cache: string, output: string) => `Input ${input} · Cache ${cache} · Output ${output}`,
+  tokenConsumption: "LLM token consumption",
+  tokenMetered: "Metered",
+  tokenRecorded: "Recorded",
+  tokenMeteredHint: "Calls since Blue session metering was enabled",
+  tokenRecordedHint: "Calls saved while LLM recording was on",
+  allProfiles: "All",
+  defaultProfile: "Default",
+  totalTokens: "Total input + output",
+  calls: (count: number) => `${count} calls`,
+  uncachedInput: "Input (uncached)",
+  cacheHit: "Cache hits",
+  outputTokens: "Output",
+  cacheRate: "Cache hit rate",
+  range: (days: number) => `${days} days`,
+  noTokenData: "No Blue Team token data for this selection.",
   evidenceTrend: "Evidence activity",
   trendHint: "Daily activity from the latest 100 events and alerts, not all-time totals.",
   recentEvents: "Recent events",
@@ -65,6 +103,32 @@ const en = {
 };
 const ko: typeof en = {
   activeTasks: "진행 중인 작업",
+  taskActive: "진행",
+  taskBlocked: "차단",
+  taskCompleted: "완료",
+  confirmedCases: "확인된 사건",
+  assetNodes: "자산 노드",
+  crossCaseShared: "조사 전체에서 공유",
+  trafficExchanges: "트래픽 교환",
+  packetCollecting: "온라인 패킷 수집기",
+  packetInactive: "온라인 패킷 수집기 없음",
+  tokenUsage: "Token 사용량",
+  tokenDetail: (input, cache, output) => `입력 ${input} · 캐시 ${cache} · 출력 ${output}`,
+  tokenConsumption: "LLM Token 소비",
+  tokenMetered: "계측",
+  tokenRecorded: "기록",
+  tokenMeteredHint: "블루팀 세션 계측 도입 이후 호출",
+  tokenRecordedHint: "LLM 기록이 켜져 있던 호출",
+  allProfiles: "전체",
+  defaultProfile: "기본",
+  totalTokens: "입력 + 출력 합계",
+  calls: (count) => `${count}회 호출`,
+  uncachedInput: "입력 (캐시 제외)",
+  cacheHit: "캐시 적중",
+  outputTokens: "출력",
+  cacheRate: "캐시 적중률",
+  range: (days) => `${days}일`,
+  noTokenData: "이 선택에 해당하는 블루팀 Token 기록이 없습니다.",
   evidenceTrend: "증거 활동 추이",
   trendHint: "최근 이벤트와 경보 각각 최대 100건의 일별 추이입니다. 전체 기간 합계가 아닙니다.",
   recentEvents: "최근 이벤트",
@@ -89,6 +153,32 @@ const ko: typeof en = {
 };
 const zh: typeof en = {
   activeTasks: "进行中的任务",
+  taskActive: "进行中",
+  taskBlocked: "受阻",
+  taskCompleted: "已完成",
+  confirmedCases: "已确认案件",
+  assetNodes: "资产节点",
+  crossCaseShared: "调查之间共享",
+  trafficExchanges: "流量交互",
+  packetCollecting: "在线数据包采集器",
+  packetInactive: "无在线数据包采集器",
+  tokenUsage: "Token 用量",
+  tokenDetail: (input, cache, output) => `输入 ${input} · 缓存 ${cache} · 输出 ${output}`,
+  tokenConsumption: "LLM Token 消耗",
+  tokenMetered: "计量",
+  tokenRecorded: "记录",
+  tokenMeteredHint: "启用蓝队会话计量后的调用",
+  tokenRecordedHint: "启用 LLM 记录时保存的调用",
+  allProfiles: "全部",
+  defaultProfile: "默认",
+  totalTokens: "输入 + 输出总量",
+  calls: (count) => `${count} 次调用`,
+  uncachedInput: "输入（不含缓存）",
+  cacheHit: "缓存命中",
+  outputTokens: "输出",
+  cacheRate: "缓存命中率",
+  range: (days) => `${days} 天`,
+  noTokenData: "没有符合条件的蓝队 Token 数据。",
   evidenceTrend: "证据活动趋势",
   trendHint: "最近最多 100 条事件和告警的每日趋势，并非全量总数。",
   recentEvents: "近期事件",
@@ -113,6 +203,32 @@ const zh: typeof en = {
 };
 const es: typeof en = {
   activeTasks: "Tareas activas",
+  taskActive: "En curso",
+  taskBlocked: "Bloqueadas",
+  taskCompleted: "Completadas",
+  confirmedCases: "Casos confirmados",
+  assetNodes: "Nodos de activos",
+  crossCaseShared: "Compartidos entre investigaciones",
+  trafficExchanges: "Intercambios de tráfico",
+  packetCollecting: "Recolectores de paquetes en línea",
+  packetInactive: "Sin recolectores de paquetes en línea",
+  tokenUsage: "Uso de tokens",
+  tokenDetail: (input, cache, output) => `Entrada ${input} · Caché ${cache} · Salida ${output}`,
+  tokenConsumption: "Consumo de tokens LLM",
+  tokenMetered: "Medido",
+  tokenRecorded: "Registrado",
+  tokenMeteredHint: "Llamadas desde que se habilitó la medición Blue",
+  tokenRecordedHint: "Llamadas guardadas mientras se registraba LLM",
+  allProfiles: "Todos",
+  defaultProfile: "Predeterminado",
+  totalTokens: "Total entrada + salida",
+  calls: (count) => `${count} llamadas`,
+  uncachedInput: "Entrada (sin caché)",
+  cacheHit: "Aciertos de caché",
+  outputTokens: "Salida",
+  cacheRate: "Tasa de aciertos de caché",
+  range: (days) => `${days} días`,
+  noTokenData: "No hay datos de tokens Blue para esta selección.",
   evidenceTrend: "Actividad de evidencia",
   trendHint: "Tendencia diaria de hasta los 100 eventos y alertas más recientes; no son totales históricos.",
   recentEvents: "Eventos recientes",
@@ -196,31 +312,6 @@ function SectionHeading({
   );
 }
 
-function StatCard({
-  icon: Icon,
-  label,
-  value,
-  detail,
-}: {
-  icon: LucideIcon;
-  label: string;
-  value: number;
-  detail: string;
-}) {
-  return (
-    <Card className="gap-1">
-      <CardHeader className="pb-0">
-        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-          <Icon className="size-3" aria-hidden="true" />
-          {label}
-        </div>
-        <div className="font-semibold text-2xl tabular-nums">{value.toLocaleString()}</div>
-      </CardHeader>
-      <CardContent className="text-[10px] text-muted-foreground">{detail}</CardContent>
-    </Card>
-  );
-}
-
 export default function BlueDashboardPage() {
   const copy = useBlueCopy();
   const taskCopy = useBlueTaskCopy();
@@ -231,6 +322,12 @@ export default function BlueDashboardPage() {
   const [alerts, setAlerts] = React.useState<BlueAlert[]>([]);
   const [events, setEvents] = React.useState<BlueEvent[]>([]);
   const [tasks, setTasks] = React.useState<BlueTask[]>([]);
+  const [stats, setStats] = React.useState<BlueDashboardStats | null>(null);
+  const [tokenUsage, setTokenUsage] = React.useState<BlueTokenUsage>(emptyTokenUsage);
+  const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
+  const [tokenSource, setTokenSource] = React.useState<"usage" | "records">("usage");
+  const [tokenProfile, setTokenProfile] = React.useState<string | null>(null);
+  const [tokenDays, setTokenDays] = React.useState<7 | 30 | 90 | 180 | 365>(30);
   const [days, setDays] = React.useState<7 | 30>(7);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState("");
@@ -243,12 +340,15 @@ export default function BlueDashboardPage() {
       inFlight.current = true;
       if (showLoading && mounted.current) setLoading(true);
       try {
-        const [summary, nextCases, nextAlerts, nextEvents, nextTasks] = await Promise.allSettled([
+        const [summary, nextCases, nextAlerts, nextEvents, nextTasks, nextStats, nextTokens, nextProfiles] = await Promise.allSettled([
           blueApi.overview(),
           blueApi.cases({ limit: 6 }),
           blueApi.alerts({ limit: SAMPLE_LIMIT }),
           blueApi.events({ limit: SAMPLE_LIMIT }),
           blueTaskApi.list({ limit: SAMPLE_LIMIT }),
+          blueDashboardApi.stats(),
+          blueDashboardApi.tokens(tokenSource),
+          api.llmProfiles(),
         ]);
         if (!mounted.current) return;
         if (summary.status === "fulfilled") setOverview(summary.value);
@@ -256,7 +356,10 @@ export default function BlueDashboardPage() {
         if (nextAlerts.status === "fulfilled") setAlerts(nextAlerts.value);
         if (nextEvents.status === "fulfilled") setEvents(nextEvents.value);
         if (nextTasks.status === "fulfilled") setTasks(nextTasks.value);
-        const hasFailure = [summary, nextCases, nextAlerts, nextEvents, nextTasks].some(
+        if (nextStats.status === "fulfilled") setStats(nextStats.value);
+        if (nextTokens.status === "fulfilled") setTokenUsage(nextTokens.value);
+        if (nextProfiles.status === "fulfilled") setProfiles(nextProfiles.value);
+        const hasFailure = [summary, nextCases, nextAlerts, nextEvents, nextTasks, nextStats, nextTokens, nextProfiles].some(
           (result) => result.status === "rejected",
         );
         setError(hasFailure ? copy.loadFailed : "");
@@ -267,7 +370,7 @@ export default function BlueDashboardPage() {
         if (mounted.current) setLoading(false);
       }
     },
-    [copy.loadFailed],
+    [copy.loadFailed, tokenSource],
   );
 
   React.useEffect(() => {
@@ -321,6 +424,44 @@ export default function BlueDashboardPage() {
     [tasks],
   );
   const activeTaskCount = tasks.filter((task) => task.status === "in_progress").length;
+  const selectedTokenBuckets = tokenProfile === null
+    ? tokenUsage.by_profile
+    : tokenUsage.by_profile.filter((bucket) => bucket.profile_name === tokenProfile);
+  const selectedTokens = selectedTokenBuckets.reduce(
+    (sum, bucket) => ({
+      calls: sum.calls + bucket.calls,
+      input: sum.input + bucket.input,
+      output: sum.output + bucket.output,
+      cache_read: sum.cache_read + bucket.cache_read,
+      cache_write: sum.cache_write + bucket.cache_write,
+    }),
+    { calls: 0, input: 0, output: 0, cache_read: 0, cache_write: 0 },
+  );
+  const tokenDaily = React.useMemo(() => {
+    const cutoff = new Date();
+    cutoff.setUTCDate(cutoff.getUTCDate() - tokenDays);
+    const byDay = new Map<string, { date: string; input: number; output: number; cacheRead: number }>();
+    for (const day of tokenUsage.daily) {
+      if (day.date < cutoff.toISOString().slice(0, 10)) continue;
+      if (tokenProfile !== null && day.profile_name !== tokenProfile) continue;
+      const row = byDay.get(day.date) ?? { date: day.date, input: 0, output: 0, cacheRead: 0 };
+      row.input += day.input;
+      row.output += day.output;
+      row.cacheRead += day.cache_read;
+      byDay.set(day.date, row);
+    }
+    return [...byDay.values()]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((row) => ({ ...row, input: Math.max(0, row.input - row.cacheRead) }));
+  }, [tokenUsage.daily, tokenProfile, tokenDays]);
+  const tokenConfig = React.useMemo(
+    () => ({
+      input: { label: labels.uncachedInput, color: "#3b82f6" },
+      output: { label: labels.outputTokens, color: "#8b5cf6" },
+      cacheRead: { label: labels.cacheHit, color: "#10b981" },
+    }) satisfies ChartConfig,
+    [labels.uncachedInput, labels.outputTokens, labels.cacheHit],
+  );
   const chartConfig = React.useMemo(
     () =>
       ({
@@ -349,32 +490,201 @@ export default function BlueDashboardPage() {
       {overview && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            <StatCard
-              icon={Target}
-              label={labels.activeTasks}
-              value={activeTaskCount}
-              detail={labels.sample(tasks.length)}
-            />
-            <StatCard
-              icon={ClipboardList}
-              label={copy.openCases}
-              value={overview.open_case_count}
-              detail={labels.ofTotal(overview.case_count)}
-            />
-            <StatCard icon={Activity} label={copy.totalEvents} value={overview.event_count} detail={labels.allTime} />
-            <StatCard
-              icon={Bell}
-              label={copy.newAlerts}
-              value={overview.new_alert_count}
-              detail={labels.ofTotal(overview.alert_count)}
-            />
-            <StatCard
-              icon={ShieldQuestion}
-              label={copy.pendingActions}
-              value={overview.pending_action_count}
-              detail={labels.operations}
-            />
+            <Card className="gap-1">
+              <CardHeader className="pb-0">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <Target className="size-3" /> {labels.activeTasks}
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-2xl font-semibold tabular-nums">{stats?.active_task_count ?? activeTaskCount}</span>
+                  <span className="text-xs text-muted-foreground">/ {stats?.task_count ?? tasks.length}</span>
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
+                {(stats?.active_task_count ?? activeTaskCount) > 0 && (
+                  <span className="text-blue-400">{labels.taskActive} {stats?.active_task_count ?? activeTaskCount}</span>
+                )}
+                {(stats?.blocked_task_count ?? 0) > 0 && (
+                  <span className="text-amber-400">{labels.taskBlocked} {stats?.blocked_task_count}</span>
+                )}
+                {(stats?.completed_task_count ?? 0) > 0 && (
+                  <span className="text-emerald-400">{labels.taskCompleted} {stats?.completed_task_count}</span>
+                )}
+                {(stats?.task_count ?? tasks.length) === 0 && <span className="text-muted-foreground">{labels.noTasks}</span>}
+              </CardContent>
+            </Card>
+            <Card className="gap-1">
+              <CardHeader className="pb-0">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <ClipboardList className="size-3" /> {labels.confirmedCases}
+                </div>
+                <div className="text-2xl font-semibold tabular-nums">{stats?.confirmed_case_count ?? 0}</div>
+              </CardHeader>
+              <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
+                {([
+                  ["critical", stats?.critical_case_count ?? 0, "text-rose-500"],
+                  ["high", stats?.high_case_count ?? 0, "text-red-400"],
+                  ["medium", stats?.medium_case_count ?? 0, "text-amber-400"],
+                  ["low", stats?.low_case_count ?? 0, "text-slate-400"],
+                  ["info", stats?.info_case_count ?? 0, "text-blue-400"],
+                ] as const).map(([severity, count, color]) => (
+                  <span key={severity} className={color}>{blueSeverityLabel(severity, locale)} {count}</span>
+                ))}
+              </CardContent>
+            </Card>
+            <Card className="gap-1">
+              <CardHeader className="pb-0">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <Network className="size-3" /> {labels.assetNodes}
+                </div>
+                <div className="text-2xl font-semibold tabular-nums">{stats?.asset_count ?? 0}</div>
+              </CardHeader>
+              <CardContent className="text-[10px] text-muted-foreground">{labels.crossCaseShared}</CardContent>
+            </Card>
+            <Card className="gap-1">
+              <CardHeader className="pb-0">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <Activity className="size-3" /> {labels.trafficExchanges}
+                </div>
+                <div className="text-2xl font-semibold tabular-nums">{stats?.traffic_count ?? 0}</div>
+              </CardHeader>
+              <CardContent className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                {(stats?.online_packet_agents ?? 0) > 0 ? (
+                  <><span className="inline-block size-1.5 animate-pulse rounded-full bg-blue-400" />
+                    {labels.packetCollecting} {stats?.online_packet_agents}</>
+                ) : labels.packetInactive}
+              </CardContent>
+            </Card>
+            <Card className="gap-1">
+              <CardHeader className="pb-0">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <Zap className="size-3" /> {labels.tokenUsage}
+                </div>
+                <div className="text-2xl font-semibold tabular-nums">
+                  {fmtTokens(selectedTokens.input + selectedTokens.output)}
+                </div>
+              </CardHeader>
+              <CardContent className="text-[10px] text-muted-foreground">
+                {labels.tokenDetail(fmtTokens(selectedTokens.input), fmtTokens(selectedTokens.cache_read), fmtTokens(selectedTokens.output))}
+              </CardContent>
+            </Card>
           </div>
+
+          <Card className="p-4">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                <Zap className="size-3.5 text-muted-foreground" />
+                {labels.tokenConsumption}
+                <div className="ml-1 flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
+                  {(["usage", "records"] as const).map((source) => (
+                    <button
+                      type="button"
+                      key={source}
+                      onClick={() => setTokenSource(source)}
+                      title={source === "usage" ? labels.tokenMeteredHint : labels.tokenRecordedHint}
+                      className={`rounded px-2 py-0.5 text-[9px] font-medium transition-colors ${
+                        tokenSource === source ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {source === "usage" ? labels.tokenMetered : labels.tokenRecorded}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[10px] font-normal text-muted-foreground">
+                  {tokenSource === "usage" ? labels.tokenMeteredHint : labels.tokenRecordedHint}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <button type="button" onClick={() => setTokenProfile(null)}
+                  className={`rounded-md px-2.5 py-1 text-[10px] font-medium ${tokenProfile === null ? "bg-foreground text-background" : "bg-muted/30 text-muted-foreground"}`}>
+                  {labels.allProfiles}
+                </button>
+                {profiles.map((profile) => (
+                  <button type="button" key={profile.id} onClick={() => setTokenProfile(profile.name)}
+                    className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-[10px] font-medium ${tokenProfile === profile.name ? "bg-foreground text-background" : "bg-muted/30 text-muted-foreground"}`}>
+                    {profile.name}
+                    {profile.is_default && <span className="rounded bg-emerald-500/20 px-1 text-[8px] text-emerald-400">{labels.defaultProfile}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[220px_1fr]">
+              <div className="flex flex-col gap-4">
+                <div>
+                  <div className="text-[10px] text-muted-foreground">{labels.totalTokens}</div>
+                  <div className="mt-0.5 text-3xl font-bold tabular-nums tracking-tight">
+                    {fmtTokens(selectedTokens.input + selectedTokens.output)}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-muted-foreground">{labels.calls(selectedTokens.calls)}</div>
+                </div>
+                <div className="space-y-3">
+                  {([
+                    [labels.uncachedInput, Math.max(0, selectedTokens.input - selectedTokens.cache_read), "#3b82f6", "text-blue-400"],
+                    [labels.cacheHit, selectedTokens.cache_read, "#10b981", "text-emerald-400"],
+                    [labels.outputTokens, selectedTokens.output, "#8b5cf6", "text-violet-400"],
+                  ] as const).map(([label, value, color, text]) => (
+                    <div key={label}>
+                      <div className="mb-1 flex items-center justify-between text-[10px]">
+                        <span className="text-muted-foreground">{label}</span>
+                        <span className={`font-mono font-semibold tabular-nums ${text}`}>{fmtTokens(value)}</span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full" style={{
+                          width: `${selectedTokens.input + selectedTokens.output > 0 ? value / (selectedTokens.input + selectedTokens.output) * 100 : 0}%`,
+                          background: color,
+                        }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between rounded-lg border bg-muted/20 px-3 py-2 text-[10px]">
+                  <span className="text-muted-foreground">{labels.cacheRate}</span>
+                  <span className="font-semibold tabular-nums">
+                    {selectedTokens.input > 0 ? Math.round(selectedTokens.cache_read / selectedTokens.input * 100) : 0}%
+                  </span>
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-col">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex gap-3 text-[9px] text-muted-foreground">
+                    {(["input", "cacheRead", "output"] as const).map((key) => (
+                      <span key={key} className="flex items-center gap-1">
+                        <span className="inline-block size-2 rounded-sm" style={{ background: tokenConfig[key].color }} />
+                        {tokenConfig[key].label}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex gap-0.5 rounded-md border bg-muted/30 p-0.5">
+                    {([7, 30, 90, 180, 365] as const).map((range) => (
+                      <button type="button" key={range} onClick={() => setTokenDays(range)}
+                        className={`rounded px-2.5 py-0.5 text-[9px] font-medium ${tokenDays === range ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+                        {labels.range(range)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {tokenDaily.length === 0 ? (
+                  <div className="flex min-h-[180px] flex-1 items-center justify-center rounded-lg border bg-muted/10 text-xs text-muted-foreground">
+                    {labels.noTokenData}
+                  </div>
+                ) : (
+                  <ChartContainer config={tokenConfig} className="h-[200px] w-full">
+                    <BarChart data={tokenDaily} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} maxBarSize={40}>
+                      <CartesianGrid vertical={false} />
+                      <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fontSize: 10 }} tickMargin={6}
+                        tickFormatter={(value: string) => value.slice(5)} interval="preserveStartEnd" />
+                      <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 10 }} width={44}
+                        tickFormatter={(value: number) => fmtTokens(value)} />
+                      <ChartTooltip cursor={false} content={<ChartTooltipContent indicator="line" />} />
+                      <Bar dataKey="input" stackId="tokens" fill="var(--color-input)" />
+                      <Bar dataKey="cacheRead" stackId="tokens" fill="var(--color-cacheRead)" />
+                      <Bar dataKey="output" stackId="tokens" fill="var(--color-output)" radius={[3, 3, 0, 0]} />
+                    </BarChart>
+                  </ChartContainer>
+                )}
+              </div>
+            </div>
+          </Card>
 
           <Card className="p-4">
             <SectionHeading

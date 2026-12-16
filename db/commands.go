@@ -220,19 +220,25 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 
 // ListLLMRecords returns paginated LLM records with optional filters.
 func (d *DB) ListLLMRecords(model, session, task string, page, size int) ([]LLMRecord, int, error) {
-	return d.listLLMRecords(model, session, task, page, size, false)
+	return d.listLLMRecords(model, session, task, "", page, size, false)
 }
 
 // ListBlueLLMRecords returns only calls tagged by a Blue Team runtime session.
 // Scope is applied in SQL before counting and pagination so red-team records
 // cannot displace Blue records from a page.
 func (d *DB) ListBlueLLMRecords(model, session string, page, size int) ([]LLMRecord, int, error) {
-	return d.listLLMRecords(model, session, "", page, size, true)
+	return d.ListBlueLLMRecordsFiltered(model, session, "", page, size)
+}
+
+// ListBlueLLMRecordsFiltered keeps the activity picker exact while the text
+// search still matches partial session IDs.
+func (d *DB) ListBlueLLMRecordsFiltered(model, session, exactSession string, page, size int) ([]LLMRecord, int, error) {
+	return d.listLLMRecords(model, session, "", exactSession, page, size, true)
 }
 
 const blueLLMRecordScope = `(session_id LIKE 'blue-case-%' OR session_id LIKE 'blue-chat-%' OR session_id LIKE 'blue-suggestion-%')`
 
-func (d *DB) listLLMRecords(model, session, task string, page, size int, blueOnly bool) ([]LLMRecord, int, error) {
+func (d *DB) listLLMRecords(model, session, task, exactSession string, page, size int, blueOnly bool) ([]LLMRecord, int, error) {
 	if size <= 0 {
 		size = 50
 	}
@@ -260,6 +266,11 @@ func (d *DB) listLLMRecords(model, session, task string, page, size int, blueOnl
 	if task != "" {
 		where += fmt.Sprintf(` AND COALESCE(task_id,'') = $%d`, argN)
 		args = append(args, task)
+		argN++
+	}
+	if exactSession != "" {
+		where += fmt.Sprintf(` AND session_id = $%d`, argN)
+		args = append(args, exactSession)
 		argN++
 	}
 
@@ -308,6 +319,39 @@ type ModelTokenStat struct {
 type LLMTask struct {
 	TaskID string `json:"task_id"`
 	Count  int    `json:"count"`
+}
+
+// LLMSession is one Blue Team activity session and its recorded call count.
+type LLMSession struct {
+	SessionID string `json:"session_id"`
+	Count     int    `json:"count"`
+}
+
+func (d *DB) BlueLLMSessions() ([]LLMSession, error) {
+	rows, err := d.Query(`SELECT session_id, COUNT(*) AS n FROM llm_records
+		WHERE ` + blueLLMRecordScope + ` GROUP BY session_id ORDER BY MAX(id) DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LLMSession{}
+	for rows.Next() {
+		var session LLMSession
+		if err := rows.Scan(&session.SessionID, &session.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, session)
+	}
+	return out, rows.Err()
+}
+
+// DeleteBlueLLMRecords deletes only calls in the selected Blue Team session.
+func (d *DB) DeleteBlueLLMRecords(session string) (int64, error) {
+	res, err := d.Exec(`DELETE FROM llm_records WHERE `+blueLLMRecordScope+` AND session_id = $1`, session)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // LLMTasks returns distinct non-empty task_ids with record counts, most recent

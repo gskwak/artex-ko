@@ -930,6 +930,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/commands/stats", s.pgToolStats) // Aggregate invocation counts by tool.
 	mux.HandleFunc("GET /api/llm/records", s.pgListLLMRecords)
 	mux.HandleFunc("GET /api/blue/llm/records", s.blueListLLMRecords)
+	mux.HandleFunc("GET /api/blue/llm/records/sessions", s.blueLLMSessions)
+	mux.HandleFunc("DELETE /api/blue/llm/records", s.blueDeleteLLMRecords)
 	mux.HandleFunc("GET /api/blue/llm/records/{id}", s.blueGetLLMRecord)
 	mux.HandleFunc("DELETE /api/llm/records", s.pgDeleteLLMRecords)
 	mux.HandleFunc("GET /api/llm/records/tasks", s.pgLLMTasks)

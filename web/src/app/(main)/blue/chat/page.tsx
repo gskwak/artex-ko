@@ -11,6 +11,7 @@ import {
   ListChecks,
   Loader2,
   MoreHorizontal,
+  Paperclip,
   Pencil,
   Pin,
   PinOff,
@@ -54,7 +55,7 @@ import { useActiveLocale } from "@/i18n/locale-store";
 import { mergeActivities } from "@/lib/activity-merge";
 import { api } from "@/lib/api";
 import { type BlueCase, blueApi } from "@/lib/blue-api";
-import { blueChatApi } from "@/lib/blue-chat-api";
+import { type BlueChatAttachment, blueChatApi } from "@/lib/blue-chat-api";
 import { useBlueChatCopy } from "@/lib/blue-chat-copy";
 import { parseBlueEvidenceIDs } from "@/lib/blue-evidence-ids";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
@@ -66,6 +67,42 @@ import { BlueError } from "../_components/blue-ui";
 const HISTORY_PAGE = 200;
 const CONVERSATION_LIST_PAGE = 100;
 type CaseSelection = Pick<BlueCase, "id" | "title">;
+
+const BLUE_CHAT_FILE_TYPES = new Set([
+  "txt", "log", "md", "json", "jsonl", "ndjson", "csv", "yaml", "yml", "xml", "conf", "ini", "toml",
+  "go", "py", "js", "jsx", "ts", "tsx", "java", "sh", "ps1", "sql",
+]);
+
+function formatBytes(size: number): string {
+  if (size >= 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${size} B`;
+}
+
+function formatTokens(size: number): string {
+  if (size >= 1_000_000) return `${(size / 1_000_000).toFixed(size >= 10_000_000 ? 0 : 1)}M`;
+  if (size >= 1000) return `${(size / 1000).toFixed(size >= 10_000 ? 0 : 1)}k`;
+  return String(size);
+}
+
+async function readBlueChatAttachments(files: File[], current: BlueChatAttachment[]): Promise<BlueChatAttachment[]> {
+  if (files.length + current.length > 5) throw new Error("attachment limit");
+  const incoming: BlueChatAttachment[] = [];
+  for (const file of files) {
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    if (!extension || !BLUE_CHAT_FILE_TYPES.has(extension) || file.size === 0 || file.size > 8 * 1024) {
+      throw new Error("invalid attachment");
+    }
+    const content = await file.text();
+    if (content.includes("\0") || new TextEncoder().encode(content).length !== file.size) {
+      throw new Error("invalid UTF-8 attachment");
+    }
+    incoming.push({ name: file.name, content, size: file.size });
+  }
+  if ([...current, ...incoming].reduce((total, file) => total + file.size, 0) > 24 * 1024) {
+    throw new Error("attachment limit");
+  }
+  return incoming;
+}
 
 function CaseEvidencePicker({
   selected,
@@ -356,6 +393,9 @@ function Composer({
   disabled,
   leftSlot,
   evidenceSlot,
+  attachments,
+  onPickFiles,
+  onRemoveAttachment,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -366,18 +406,59 @@ function Composer({
   disabled?: boolean;
   leftSlot?: React.ReactNode;
   evidenceSlot?: React.ReactNode;
+  attachments?: BlueChatAttachment[];
+  onPickFiles?: (files: File[]) => void;
+  onRemoveAttachment?: (index: number) => void;
 }) {
   const copy = useBlueChatCopy();
+  const t = useTranslations("chat");
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const files = attachments ?? [];
   const sendMode = useChatSendMode();
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!shouldSubmitOnKey(event, sendMode)) return;
     event.preventDefault();
-    if (!busy && !running && !disabled && value.trim()) onSend();
+    if (!busy && !running && !disabled && (value.trim() || files.length > 0)) onSend();
   };
   return (
     <div className="border-t p-3">
+      {files.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {files.map((file, index) => (
+            <div key={`${file.name}-${index}`} className="flex items-center gap-1.5 rounded-md border bg-muted/50 px-2 py-1 text-xs">
+              <Paperclip className="size-3 shrink-0 text-primary" />
+              <span className="max-w-[160px] truncate">{file.name}</span>
+              <span className="text-muted-foreground">{formatBytes(file.size)}</span>
+              {onRemoveAttachment && (
+                <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onRemoveAttachment(index)} title={t("composer.removeAttachment")}>
+                  <X className="size-3" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {leftSlot && <div className="w-full sm:w-auto">{leftSlot}</div>}
+        {onPickFiles && (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={[...BLUE_CHAT_FILE_TYPES].map((extension) => `.${extension}`).join(",")}
+              className="hidden"
+              onChange={(event) => {
+                const selected = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                if (selected.length > 0) onPickFiles(selected);
+              }}
+            />
+            <Button type="button" size="icon" variant="ghost" onClick={() => fileInputRef.current?.click()} disabled={busy || running || disabled} title={copy.attachmentLimit} aria-label={t("composer.uploadFile")}>
+              <Paperclip className="size-4" />
+            </Button>
+          </>
+        )}
         <Textarea
           value={value}
           onChange={(event) => onChange(event.target.value)}
@@ -404,7 +485,7 @@ function Composer({
           <Button
             size="icon"
             onClick={onSend}
-            disabled={busy || Boolean(disabled) || !value.trim()}
+            disabled={busy || Boolean(disabled) || (!value.trim() && files.length === 0)}
             aria-label={copy.send}
             title={copy.send}
           >
@@ -433,9 +514,11 @@ function ConversationView({
   const [loadError, setLoadError] = React.useState("");
   const [hasMore, setHasMore] = React.useState(false);
   const [loadingMore, setLoadingMore] = React.useState(false);
+  const loadingMoreRef = React.useRef(false);
   const [running, setRunning] = React.useState(!!conversation.running);
   const [busy, setBusy] = React.useState(false);
   const [input, setInput] = React.useState("");
+  const [attachments, setAttachments] = React.useState<BlueChatAttachment[]>([]);
   const [attachedCase, setAttachedCase] = React.useState<CaseSelection | null>(null);
   const [eventIDsInput, setEventIDsInput] = React.useState("");
   const [alertIDsInput, setAlertIDsInput] = React.useState("");
@@ -444,6 +527,7 @@ function ConversationView({
   const earliestRef = React.useRef(0);
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const atBottomRef = React.useRef(true);
+  const loadEarlierRef = React.useRef<() => void>(() => {});
   const wasRunningRef = React.useRef(!!conversation.running);
   const viewport = React.useCallback(
     () => contentRef.current?.closest('[data-slot="scroll-area-viewport"]') as HTMLElement | null,
@@ -525,6 +609,7 @@ function ConversationView({
     if (!area) return;
     const onScroll = () => {
       atBottomRef.current = area.scrollTop + area.clientHeight >= area.scrollHeight - 80;
+      if (area.scrollTop < 80) loadEarlierRef.current();
     };
     area.addEventListener("scroll", onScroll, { passive: true });
     return () => area.removeEventListener("scroll", onScroll);
@@ -542,8 +627,33 @@ function ConversationView({
     [conversation.id],
   );
 
+  const tokenTotal = React.useMemo(() => {
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let turns = 0;
+    for (const item of messages) {
+      if (item.kind !== "result") continue;
+      turns++;
+      inputTokens += item.input_tokens ?? 0;
+      outputTokens += item.output_tokens ?? 0;
+      cacheReadTokens += item.cache_read_tokens ?? 0;
+    }
+    return { inputTokens, outputTokens, cacheReadTokens, turns };
+  }, [messages]);
+
+  async function pickFiles(files: File[]) {
+    try {
+      const incoming = await readBlueChatAttachments(files, attachments);
+      setAttachments((current) => [...current, ...incoming]);
+    } catch (cause) {
+      toast.error(cause instanceof Error && cause.message === "attachment limit" ? copy.attachmentLimit : copy.attachmentInvalid);
+    }
+  }
+
   async function loadEarlier() {
-    if (loadingMore || !hasMore || !earliestRef.current) return;
+    if (loadingMoreRef.current || !hasMore || !earliestRef.current) return;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     const area = viewport();
     const previousHeight = area?.scrollHeight ?? 0;
@@ -561,13 +671,16 @@ function ConversationView({
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : copy.loadFailed);
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
   }
+  loadEarlierRef.current = () => void loadEarlier();
 
   async function send() {
     const message = input.trim();
-    if (!message || busy || running) return;
+    const selectedFiles = attachments;
+    if ((!message && selectedFiles.length === 0) || busy || running) return;
     const eventIDs = parseBlueEvidenceIDs(eventIDsInput);
     const alertIDs = parseBlueEvidenceIDs(alertIDsInput);
     if (attachedCase && (eventIDs === null || alertIDs === null)) {
@@ -575,6 +688,7 @@ function ConversationView({
       return;
     }
     setInput("");
+    setAttachments([]);
     setBusy(true);
     try {
       await blueChatApi.send(
@@ -582,12 +696,14 @@ function ConversationView({
         message,
         attachedCase?.id,
         attachedCase ? { event_ids: eventIDs ?? [], alert_ids: alertIDs ?? [] } : undefined,
+        selectedFiles,
       );
       wasRunningRef.current = true;
       setRunning(true);
       onUpdated();
     } catch (cause) {
       setInput(message);
+      setAttachments(selectedFiles);
       toast.error(cause instanceof Error ? cause.message : copy.sendFailed);
     } finally {
       setBusy(false);
@@ -636,6 +752,18 @@ function ConversationView({
             {t("live")}
           </span>
         )}
+        <div className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-xs text-muted-foreground max-sm:w-full max-sm:flex-wrap">
+          {tokenTotal.turns > 0 && (
+            <span title={t("turnsTooltip")} className="tabular-nums">
+              {t("turnsCount", { turns: tokenTotal.turns })}
+            </span>
+          )}
+          {tokenTotal.inputTokens + tokenTotal.outputTokens + tokenTotal.cacheReadTokens > 0 && (
+            <span title="input / cache(read) / output tokens" className="min-w-0 truncate tabular-nums">
+              input {formatTokens(tokenTotal.inputTokens)} · cache {formatTokens(tokenTotal.cacheReadTokens)} · output {formatTokens(tokenTotal.outputTokens)}
+            </span>
+          )}
+        </div>
       </div>
       <ScrollArea type="auto" className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
         <div ref={contentRef} className="min-w-0 max-w-full px-4 py-3">
@@ -644,10 +772,8 @@ function ConversationView({
           )}
           {!loaded && <p className="text-center text-sm text-muted-foreground">{copy.loading}</p>}
           {hasMore && (
-            <div className="pb-2 text-center">
-              <Button size="sm" variant="ghost" onClick={() => void loadEarlier()} disabled={loadingMore}>
-                {copy.loadEarlier}
-              </Button>
+            <div className="pb-2 text-center text-[11px] text-muted-foreground/70">
+              {loadingMore ? copy.loading : t("loadEarlierHint")}
             </div>
           )}
           {loaded && messages.length === 0 && !loadError && (
@@ -663,6 +789,9 @@ function ConversationView({
         onStop={() => void stop()}
         busy={busy}
         running={running}
+        attachments={attachments}
+        onPickFiles={(files) => void pickFiles(files)}
+        onRemoveAttachment={(index) => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
         evidenceSlot={
           <div className="space-y-2">
             <CaseEvidencePicker
@@ -704,14 +833,23 @@ function DraftView({
 }) {
   const copy = useBlueChatCopy();
   const [input, setInput] = React.useState("");
+  const [attachments, setAttachments] = React.useState<BlueChatAttachment[]>([]);
   const [attachedCase, setAttachedCase] = React.useState<CaseSelection | null>(null);
   const [eventIDsInput, setEventIDsInput] = React.useState("");
   const [alertIDsInput, setAlertIDsInput] = React.useState("");
   const [profileID, setProfileID] = React.useState<number | null>(null);
   const [busy, setBusy] = React.useState(false);
+  async function pickFiles(files: File[]) {
+    try {
+      const incoming = await readBlueChatAttachments(files, attachments);
+      setAttachments((current) => [...current, ...incoming]);
+    } catch (cause) {
+      toast.error(cause instanceof Error && cause.message === "attachment limit" ? copy.attachmentLimit : copy.attachmentInvalid);
+    }
+  }
   async function send() {
     const message = input.trim();
-    if (!message || busy) return;
+    if ((!message && attachments.length === 0) || busy) return;
     const eventIDs = parseBlueEvidenceIDs(eventIDsInput);
     const alertIDs = parseBlueEvidenceIDs(alertIDsInput);
     if (attachedCase && (eventIDs === null || alertIDs === null)) {
@@ -726,8 +864,10 @@ function DraftView({
         message,
         attachedCase?.id,
         attachedCase ? { event_ids: eventIDs ?? [], alert_ids: alertIDs ?? [] } : undefined,
+        attachments,
       );
       setInput("");
+      setAttachments([]);
       onStarted({ ...conversation, running: true });
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : copy.sendFailed);
@@ -751,6 +891,9 @@ function DraftView({
         onSend={() => void send()}
         busy={busy}
         running={false}
+        attachments={attachments}
+        onPickFiles={(files) => void pickFiles(files)}
+        onRemoveAttachment={(index) => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
         evidenceSlot={
           <div className="space-y-2">
             <CaseEvidencePicker

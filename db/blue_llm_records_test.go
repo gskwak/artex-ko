@@ -3,7 +3,9 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -24,7 +26,8 @@ func TestBlueLLMRecordsAreScopedBeforePaginationAndDetail(t *testing.T) {
 			t.Logf("cleanup: %v", err)
 		}
 	}()
-	sessions := []string{"exp78-main", "blue-case-12-analysis-34", "blue-chat-56", "blue-suggestion-78-90"}
+	unique := strconv.FormatInt(time.Now().UnixNano(), 10)
+	sessions := []string{"exp78-" + unique, "blue-case-" + unique + "-analysis-34", "blue-chat-" + unique, "blue-suggestion-" + unique + "-90"}
 	ids := make([]int64, len(sessions))
 	for i, session := range sessions {
 		if err := d.InsertLLMRecord(&LLMRecord{Model: model, SessionID: session, Status: "ok", RequestBody: session}); err != nil {
@@ -47,6 +50,21 @@ func TestBlueLLMRecordsAreScopedBeforePaginationAndDetail(t *testing.T) {
 	if err != nil || total != 1 || len(filtered) != 1 || filtered[0].ID != ids[1] {
 		t.Fatalf("blue session filter = %+v, total=%d, err=%v", filtered, total, err)
 	}
+	exact, total, err := d.ListBlueLLMRecordsFiltered(model, "", sessions[2], 0, 10)
+	if err != nil || total != 1 || len(exact) != 1 || exact[0].ID != ids[2] {
+		t.Fatalf("blue exact activity filter = %+v, total=%d, err=%v", exact, total, err)
+	}
+	blueSessions, err := d.BlueLLMSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, item := range blueSessions {
+		found[item.SessionID] = true
+	}
+	if found[sessions[0]] || !found[sessions[1]] || !found[sessions[2]] || !found[sessions[3]] {
+		t.Fatalf("blue session picker crossed team scope: %v", found)
+	}
 	if _, err := d.GetBlueLLMRecord(ids[0]); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("red detail through blue scope: %v", err)
 	}
@@ -57,5 +75,17 @@ func TestBlueLLMRecordsAreScopedBeforePaginationAndDetail(t *testing.T) {
 	all, count, err := d.ListLLMRecords(model, "", "", 0, 10)
 	if err != nil || count != 4 || len(all) != 4 {
 		t.Fatalf("shared red view unexpectedly changed: count=%d len=%d err=%v", count, len(all), err)
+	}
+	if deleted, err := d.DeleteBlueLLMRecords(sessions[0]); err != nil || deleted != 0 {
+		t.Fatalf("blue delete of red session: deleted=%d err=%v", deleted, err)
+	}
+	if deleted, err := d.DeleteBlueLLMRecords(sessions[1]); err != nil || deleted != 1 {
+		t.Fatalf("blue delete of selected session: deleted=%d err=%v", deleted, err)
+	}
+	if _, err := d.GetBlueLLMRecord(ids[1]); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("deleted blue detail remains: %v", err)
+	}
+	if _, err := d.GetLLMRecord(ids[0]); err != nil {
+		t.Fatalf("red record was deleted: %v", err)
 	}
 }

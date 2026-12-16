@@ -90,7 +90,7 @@ func (s *Server) blueListLLMRecords(w http.ResponseWriter, r *http.Request) {
 	if size <= 0 || size > 100 {
 		size = 50
 	}
-	records, total, err := pg.ListBlueLLMRecords(q.Get("model"), q.Get("session"), page, size)
+	records, total, err := pg.ListBlueLLMRecordsFiltered(q.Get("model"), q.Get("session"), q.Get("session_id"), page, size)
 	if err != nil {
 		blueInternal(w, err)
 		return
@@ -98,6 +98,37 @@ func (s *Server) blueListLLMRecords(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"records": records, "total": total, "recording_enabled": s.m.LLMRecordEnabled(),
 	})
+}
+
+func (s *Server) blueLLMSessions(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	sessions, err := pg.BlueLLMSessions()
+	if err != nil {
+		blueInternal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+}
+
+func (s *Server) blueDeleteLLMRecords(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	session := strings.TrimSpace(r.URL.Query().Get("session_id"))
+	if session == "" {
+		writeErr(w, http.StatusBadRequest, "missing session_id")
+		return
+	}
+	deleted, err := pg.DeleteBlueLLMRecords(session)
+	if err != nil {
+		blueInternal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }
 
 func (s *Server) blueGetLLMRecord(w http.ResponseWriter, r *http.Request) {
