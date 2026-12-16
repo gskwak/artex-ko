@@ -29,6 +29,10 @@ func (s *Server) registerBlueAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/blue/assets/{id}/agent", s.blueRevokeAssetAgent)
 	mux.HandleFunc("GET /api/blue/assets/{id}/collection/{kind}", s.blueGetCollectionConfig)
 	mux.HandleFunc("PUT /api/blue/assets/{id}/collection/{kind}", s.bluePutCollectionConfig)
+	mux.HandleFunc("POST /api/blue/assets/{id}/pcap-requests", s.blueCreatePcapRequest)
+	mux.HandleFunc("GET /api/blue/assets/{id}/pcaps", s.blueListAssetPcaps)
+	mux.HandleFunc("GET /api/blue/cases/{id}/pcaps", s.blueListCasePcaps)
+	mux.HandleFunc("GET /api/blue/pcaps/{id}/download", s.blueDownloadPcap)
 
 	// These routes bypass JWT and are each gated below by a narrow collector
 	// credential. They deliberately expose no generic command endpoint.
@@ -37,6 +41,7 @@ func (s *Server) registerBlueAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/blue/agent/config", s.blueAgentConfig)
 	mux.HandleFunc("POST /api/blue/agent/logs", s.blueAgentLogs)
 	mux.HandleFunc("POST /api/blue/agent/traffic", s.blueAgentTraffic)
+	mux.HandleFunc("POST /api/blue/agent/pcap", s.blueAgentPcap)
 }
 
 func blueSecretHash(secret string) string {
@@ -285,6 +290,15 @@ func validateBlueCollectionSpec(kind string, raw json.RawMessage) error {
 		if spec.Payload && !spec.PayloadConsent {
 			return errors.New("payload capture requires payload_consent=true")
 		}
+		if spec.Mode == "pcap_ring" && (!spec.Payload || !spec.PayloadConsent) {
+			return errors.New("pcap_ring requires payload=true and payload_consent=true")
+		}
+		if spec.Mode == "pcap_ring" && spec.RingMinutes == 0 && spec.RingMB == 0 {
+			return errors.New("pcap_ring requires ring_minutes or ring_mb")
+		}
+		if spec.Mode == "pcap_ring" && len(spec.Interfaces) != 1 {
+			return errors.New("pcap_ring currently requires exactly one interface")
+		}
 		if spec.RingMinutes < 0 || spec.RingMinutes > 1440 || spec.RingMB < 0 || spec.RingMB > 10240 {
 			return errors.New("packet ring limits are out of range")
 		}
@@ -466,7 +480,12 @@ func (s *Server) blueAgentConfig(w http.ResponseWriter, r *http.Request) {
 		blueInternal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"asset_id": a.AssetID, "configs": configs})
+	requests, err := pg.ListPendingBluePcapRequests(r.Context(), a.AssetID)
+	if err != nil {
+		blueInternal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"asset_id": a.AssetID, "configs": configs, "pcap_requests": requests})
 }
 
 func (s *Server) blueAgentLogs(w http.ResponseWriter, r *http.Request) {

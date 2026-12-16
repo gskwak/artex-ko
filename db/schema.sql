@@ -1478,6 +1478,24 @@ CREATE TABLE IF NOT EXISTS blue_collection_configs (
 CREATE INDEX IF NOT EXISTS idx_blue_collection_configs_latest
     ON blue_collection_configs(asset_id, kind, version DESC);
 
+-- Packet-ring extraction is a narrow declarative request, not a remote command.
+-- The collector receives only pending time windows for its own asset and can
+-- satisfy each request once with a bounded pcap upload.
+CREATE TABLE IF NOT EXISTS blue_pcap_requests (
+    id          BIGSERIAL PRIMARY KEY,
+    asset_id    BIGINT NOT NULL REFERENCES blue_assets(id) ON DELETE CASCADE,
+    case_id     BIGINT,
+    start_at    TIMESTAMPTZ NOT NULL,
+    end_at      TIMESTAMPTZ NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending','uploaded','expired')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    fulfilled_at TIMESTAMPTZ,
+    CHECK (end_at > start_at)
+);
+CREATE INDEX IF NOT EXISTS idx_blue_pcap_requests_pending
+    ON blue_pcap_requests(asset_id, created_at) WHERE status='pending';
+
 CREATE TABLE IF NOT EXISTS blue_cases (
     id             BIGSERIAL PRIMARY KEY,
     title          TEXT NOT NULL,
@@ -1497,6 +1515,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_blue_cases_red_finding
 DROP TRIGGER IF EXISTS trg_blue_cases_upd ON blue_cases;
 CREATE TRIGGER trg_blue_cases_upd BEFORE UPDATE ON blue_cases
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Add the case foreign key after blue_cases exists. The path is always relative
+-- to the server-managed blue-pcap directory and is never accepted from a client.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='blue_pcap_requests_case_id_fkey') THEN
+        ALTER TABLE blue_pcap_requests ADD CONSTRAINT blue_pcap_requests_case_id_fkey
+            FOREIGN KEY (case_id) REFERENCES blue_cases(id) ON DELETE SET NULL;
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS blue_pcap_files (
+    id          BIGSERIAL PRIMARY KEY,
+    request_id  BIGINT NOT NULL UNIQUE REFERENCES blue_pcap_requests(id) ON DELETE RESTRICT,
+    asset_id    BIGINT NOT NULL REFERENCES blue_assets(id) ON DELETE RESTRICT,
+    case_id     BIGINT REFERENCES blue_cases(id) ON DELETE SET NULL,
+    start_at    TIMESTAMPTZ NOT NULL,
+    end_at      TIMESTAMPTZ NOT NULL,
+    size        BIGINT NOT NULL CHECK (size > 0 AND size <= 8388608),
+    sha256      TEXT NOT NULL CHECK (length(sha256) = 64),
+    path        TEXT NOT NULL UNIQUE CHECK (btrim(path) <> ''),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (end_at > start_at)
+);
+CREATE INDEX IF NOT EXISTS idx_blue_pcap_files_asset ON blue_pcap_files(asset_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_blue_pcap_files_case ON blue_pcap_files(case_id, created_at DESC)
+    WHERE case_id IS NOT NULL;
 
 -- Explicit analyst links supplement assets derived from a case's current
 -- events. Keeping these separate avoids stale inferred links after an event is

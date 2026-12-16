@@ -28,7 +28,13 @@ import {
   type BlueSeverity,
   blueApi,
 } from "@/lib/blue-api";
-import { type BlueAsset, type BlueAssetEvent, type BlueCaseAsset, blueAssetsApi } from "@/lib/blue-assets-api";
+import {
+  type BlueAsset,
+  type BlueAssetEvent,
+  type BlueCaseAsset,
+  type BluePcapFile,
+  blueAssetsApi,
+} from "@/lib/blue-assets-api";
 import { blueCaseStatusLabel, blueObservationKindLabel, blueSeverityLabel, useBlueCopy } from "@/lib/blue-copy";
 import { parseBlueEvidenceIDs } from "@/lib/blue-evidence-ids";
 import { blueReportButtonCopy, downloadBlueCaseReport } from "@/lib/blue-report";
@@ -223,6 +229,7 @@ function CaseDetailInner() {
   const [analyses, setAnalyses] = React.useState<BlueAnalysisRun[]>([]);
   const [actions, setActions] = React.useState<BlueAction[]>([]);
   const [caseAssets, setCaseAssets] = React.useState<BlueCaseAsset[]>([]);
+  const [pcapFiles, setPcapFiles] = React.useState<BluePcapFile[]>([]);
   const [availableAssets, setAvailableAssets] = React.useState<BlueAsset[]>([]);
   const [assetSearch, setAssetSearch] = React.useState("");
   const [assetSearching, setAssetSearching] = React.useState(false);
@@ -346,13 +353,14 @@ function CaseDetailInner() {
     setLoading(true);
     setError("");
     try {
-      const [caseRecord, caseEvents, caseAlerts, caseObservations, caseAnalyses, caseActions] = await Promise.all([
+      const [caseRecord, caseEvents, caseAlerts, caseObservations, caseAnalyses, caseActions, casePcaps] = await Promise.all([
         blueApi.getCase(id),
         blueApi.events({ case_id: id, limit: CASE_EVIDENCE_PAGE }),
         blueApi.alerts({ case_id: id, limit: CASE_EVIDENCE_PAGE }),
         blueApi.observations(id, { limit: OBSERVATION_PAGE }),
         blueApi.analyses(id),
         blueApi.actions(id),
+        blueAssetsApi.casePcapFiles(id),
       ]);
       setItem(caseRecord);
       setEvents(caseEvents);
@@ -363,6 +371,7 @@ function CaseDetailInner() {
       setObservationHasMore(caseObservations.length === OBSERVATION_PAGE);
       setAnalyses(caseAnalyses.runs ?? []);
       setActions(caseActions);
+      setPcapFiles(casePcaps);
       setStatus(caseRecord.status);
       setSeverity(caseRecord.severity);
       setSummary(caseRecord.summary ?? "");
@@ -730,6 +739,30 @@ function CaseDetailInner() {
                   {linkingAsset ? copy.loading : assetCopy.add}
                 </Button>
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">PCAP</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {pcapFiles.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  {locale === "ko" ? "이 사건에 연결된 PCAP 파일이 없습니다." : "No PCAP files are linked to this case."}
+                </p>
+              ) : (
+                pcapFiles.map((file) => (
+                  <div key={file.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm">
+                    <span>
+                      #{file.id} · asset #{file.asset_id} · {(file.size / 1024).toFixed(1)} KiB · {blueDate(file.start_at, locale)}
+                    </span>
+                    <Button size="sm" variant="outline" onClick={() => void blueAssetsApi.downloadPcap(file.id)}>
+                      <Download /> {locale === "ko" ? "다운로드" : "Download"}
+                    </Button>
+                  </div>
+                ))
+              )}
             </CardContent>
           </Card>
 

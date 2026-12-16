@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,8 +39,9 @@ type CollectionConfig struct {
 }
 
 type ConfigResponse struct {
-	AssetID int64              `json:"asset_id"`
-	Configs []CollectionConfig `json:"configs"`
+	AssetID      int64              `json:"asset_id"`
+	Configs      []CollectionConfig `json:"configs"`
+	PcapRequests []PcapRequest      `json:"pcap_requests"`
 }
 
 type HeartbeatResponse struct {
@@ -159,4 +161,45 @@ func (c *Client) SendTraffic(ctx context.Context, events []Event) error {
 		return nil
 	}
 	return c.doJSON(ctx, http.MethodPost, "/api/blue/agent/traffic", map[string]any{"events": events}, nil, true)
+}
+
+func (c *Client) SendPcap(ctx context.Context, request PcapRequest, data []byte, startAt, endAt time.Time) error {
+	if len(data) == 0 || len(data) > maxPcapUploadBytes {
+		return errors.New("pcap upload must contain between 1 byte and 8 MiB")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/blue/agent/pcap", bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	if c.credential == "" {
+		return errors.New("collector credential is missing")
+	}
+	req.Header.Set("Authorization", "Bearer "+c.credential)
+	req.Header.Set("Content-Type", "application/vnd.tcpdump.pcap")
+	req.Header.Set("X-Artex-Pcap-Request-ID", strconv.FormatInt(request.ID, 10))
+	req.Header.Set("X-Artex-Pcap-Start", startAt.UTC().Format(time.RFC3339Nano))
+	req.Header.Set("X-Artex-Pcap-End", endAt.UTC().Format(time.RFC3339Nano))
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	response, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(response) > maxResponseBytes {
+		return errors.New("ARTEX response exceeded 2 MiB")
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		var apiErr struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(response, &apiErr)
+		if apiErr.Error == "" {
+			apiErr.Error = strings.TrimSpace(string(response))
+		}
+		return fmt.Errorf("ARTEX POST /api/blue/agent/pcap returned %d: %s", res.StatusCode, apiErr.Error)
+	}
+	return nil
 }

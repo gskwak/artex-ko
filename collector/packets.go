@@ -26,6 +26,8 @@ type PacketSpec struct {
 	Mode           string   `json:"mode"`
 	Payload        bool     `json:"payload"`
 	PayloadConsent bool     `json:"payload_consent"`
+	RingMinutes    int      `json:"ring_minutes"`
+	RingMB         int      `json:"ring_mb"`
 	CaptureSeconds int      `json:"capture_seconds"`
 	MaxPackets     int      `json:"max_packets"`
 	MaxEvents      int      `json:"max_events"`
@@ -48,14 +50,28 @@ func ParsePacketSpec(raw json.RawMessage) (*PacketSpec, error) {
 	if spec.Mode == "" {
 		spec.Mode = "metadata"
 	}
-	if spec.Mode != "metadata" {
-		return nil, errors.New("collector currently supports packet mode=metadata only")
+	if spec.Mode != "metadata" && spec.Mode != "pcap_ring" {
+		return nil, errors.New("packet mode must be metadata or pcap_ring")
 	}
 	if spec.Payload && !spec.PayloadConsent {
 		return nil, errors.New("payload capture requires payload_consent=true")
 	}
 	if len(spec.Interfaces) == 0 {
 		return nil, errors.New("at least one packet interface is required")
+	}
+	if spec.Mode == "pcap_ring" {
+		if !spec.Payload || !spec.PayloadConsent {
+			return nil, errors.New("pcap_ring requires payload=true and payload_consent=true")
+		}
+		if len(spec.Interfaces) != 1 {
+			return nil, errors.New("pcap_ring currently requires exactly one interface")
+		}
+		if spec.RingMinutes == 0 && spec.RingMB == 0 {
+			return nil, errors.New("pcap_ring requires ring_minutes or ring_mb")
+		}
+		if spec.RingMinutes < 0 || spec.RingMinutes > 1440 || spec.RingMB < 0 || spec.RingMB > 10240 {
+			return nil, errors.New("packet ring limits are out of range")
+		}
 	}
 	if spec.CaptureSeconds == 0 {
 		spec.CaptureSeconds = 5
@@ -330,4 +346,8 @@ func CaptureTraffic(ctx context.Context, spec *PacketSpec) ([]Event, error) {
 		return nil, err
 	}
 	return framesToTrafficEvents(frames, spec.MaxEvents), nil
+}
+
+func CaptureFrames(ctx context.Context, spec *PacketSpec) ([]capturedFrame, error) {
+	return captureFrames(ctx, spec)
 }

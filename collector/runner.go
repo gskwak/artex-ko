@@ -64,6 +64,30 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 				r.logf("packet config version %d is not usable: %v", item.Version, err)
 				continue
 			}
+			if spec.Mode == "pcap_ring" {
+				frames, captureErr := CaptureFrames(ctx, spec)
+				if errors.Is(captureErr, ErrPacketCaptureUnavailable) {
+					r.logf("packet ring unavailable: %v", captureErr)
+					continue
+				}
+				if captureErr != nil {
+					r.logf("packet ring capture failed; trying retained segments: %v", captureErr)
+				} else if err := saveRingSegment(r.StatePath, spec, frames); err != nil {
+					r.logf("packet ring write failed; continuing logs: %v", err)
+					continue
+				}
+				for _, request := range config.PcapRequests {
+					data, startAt, endAt, err := extractRingWindow(r.StatePath, request)
+					if err != nil {
+						r.logf("pcap request %d is not yet satisfiable: %v", request.ID, err)
+						continue
+					}
+					if err := r.Client.SendPcap(ctx, request, data, startAt, endAt); err != nil {
+						return fmt.Errorf("send pcap request %d: %w", request.ID, err)
+					}
+				}
+				continue
+			}
 			events, err := CaptureTraffic(ctx, spec)
 			if errors.Is(err, ErrPacketCaptureUnavailable) {
 				r.logf("packet collection unavailable: %v", err)

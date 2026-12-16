@@ -84,6 +84,29 @@ export interface BlueSuggestionRun {
   warnings: string[];
 }
 
+export interface BluePcapFile {
+  id: number;
+  request_id: number;
+  asset_id: number;
+  case_id?: number | null;
+  start_at: string;
+  end_at: string;
+  size: number;
+  sha256: string;
+  created_at: string;
+}
+
+export interface BluePcapRequest {
+  id: number;
+  asset_id: number;
+  case_id?: number | null;
+  start_at: string;
+  end_at: string;
+  status: "pending" | "uploaded" | "expired";
+  created_at: string;
+  fulfilled_at?: string | null;
+}
+
 export interface CreateBlueAsset {
   kind: BlueAssetKind;
   identifier: string;
@@ -115,6 +138,21 @@ function json(method: "POST" | "PATCH" | "PUT", body: unknown): RequestInit {
   return { method, body: JSON.stringify(body) };
 }
 
+async function downloadPcap(id: number): Promise<void> {
+  const token = typeof window === "undefined" ? null : window.localStorage.getItem("artex_token");
+  const response = await fetch(`/api/blue/pcaps/${id}/download`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) throw new Error(`PCAP download failed (${response.status})`);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `artex-pcap-${id}.pcap`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
 /** Blue-owned assets are independent of Red Team task assets. */
 export const blueAssetsApi = {
   list: (query?: BlueAssetListQuery) => blueRequest<BlueAsset[]>(`/assets${listQuery(query)}`),
@@ -137,6 +175,11 @@ export const blueAssetsApi = {
     blueRequest<BlueSuggestionRun>(`/assets/${id}/suggestions`, json("POST", { event_limit: 60 })),
   decideSuggestion: (id: number, decision: "approved" | "rejected", note = "") =>
     blueRequest<BlueSuggestion>(`/suggestions/${id}/decision`, json("POST", { decision, note })),
+  pcapFiles: (id: number) => blueRequest<BluePcapFile[]>(`/assets/${id}/pcaps`),
+  casePcapFiles: (id: number) => blueRequest<BluePcapFile[]>(`/cases/${id}/pcaps`),
+  requestPcap: (id: number, body: { start_at: string; end_at: string; case_id?: number }) =>
+    blueRequest<BluePcapRequest>(`/assets/${id}/pcap-requests`, json("POST", body)),
+  downloadPcap,
   caseAssets: (caseID: number) => blueRequest<BlueCaseAsset[]>(`/cases/${caseID}/assets`),
   linkCaseAsset: (caseID: number, assetID: number) =>
     blueRequest<BlueAsset>(`/cases/${caseID}/assets`, json("POST", { asset_id: assetID })),
