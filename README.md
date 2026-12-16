@@ -2,7 +2,7 @@
 
 # ARTEX 한국어판
 
-**LLM 멀티 에이전트가 자율적으로 침투 테스트를 수행하는 시스템** (Go 백엔드 + Next.js 프런트엔드)
+**하나의 화면에서 자율 침투 테스트와 방어 탐지 검증을 연결하는 LLM 멀티 에이전트 플랫폼**
 
 화면과 산출물은 한국어가 기본이며, **설정(시스템 → 설정 → 표시 언어)에서 영어·중국어·스페인어로도 바꿀 수 있습니다.** 언어를 바꾸면 에이전트가 생성하는 리포트·요약·대화 응답의 언어도 함께 바뀝니다.
 
@@ -30,7 +30,7 @@
 
 > **이 저장소는 중국산 오픈소스 프로젝트 [Autumn-27/ARTEX](https://github.com/Autumn-27/ARTEX)(AGPL-3.0 · 원본 저장소 현재 접속 불가, 2026-10 확인)를 한국 사용자와 팀이 그대로 쓸 수 있도록 현지화한 판본입니다.** 내부 에이전트 지침과 코드의 중국어 설명은 영어로 옮겼고, 기존 데이터 식별자와 중국어판 번역값은 호환성을 위해 유지하며, 사용자에게 보이는 산출물(탐지 결과·요약·리포트·대화 응답)은 한국어로 출력하도록 지시합니다. 원본 중국어판 문서와 `zh` 번역은 비교를 위해 유지합니다.
 
-ARTEX 는 LLM 이 조종하는 여러 에이전트가 **스스로 목표를 쪼개고, 실제 도구를 실행하고, 발견한 자산과 취약점을 그래프에 쌓아 가며** 침투 테스트 과정을 자율적으로 끌고 가는 시스템입니다. Go 단일 바이너리 하나에 Next.js 프런트엔드가 내장되어 있고, 데이터는 PostgreSQL 에 저장됩니다.
+ARTEX 는 LLM 이 조종하는 여러 에이전트가 **스스로 목표를 쪼개고, 실제 도구를 실행하고, 발견한 자산과 취약점을 그래프에 쌓아 가며** 침투 테스트를 수행하는 Red Team과, 자산별 로그·네트워크 텔레메트리를 수집해 탐지·조사·CTEM 검증으로 이어 가는 Blue Team을 함께 제공합니다. Go 단일 서버 바이너리에 Next.js 프런트엔드가 내장되며, 데이터는 PostgreSQL에 저장됩니다. 자산 측 수집기는 별도의 최소 권한 `artex-collector` 바이너리로 동작합니다.
 
 ---
 
@@ -71,9 +71,20 @@ ARTEX 는 **자신이 소유하거나 서면으로 명시적 허가를 받은 �
 
 ## 레드팀·블루팀 모드
 
-왼쪽 위 모드 전환기에서 침투 테스트용 **Red**와 방어 조사용 **Blue**를 선택할 수 있습니다. 블루팀의 **[조사]** 아래에는 **[사건]·[이벤트]·[트래픽]·[탐지]·[대응 조치]**가 모여 있습니다. 이벤트를 가져와 규칙으로 경보를 만들고 사건에 증거를 연결할 수 있습니다. 작업 실행은 작업 지시와 사건 증거를 함께 분석하며, 대화에는 선택한 사건의 증거를 붙일 수 있습니다. 사건·이벤트·경보·작업 검색은 저장된 전체 기록에 적용되고, 사건·작업 보고서는 Markdown으로 내려받을 수 있습니다. 블루팀 LLM 기록 화면은 블루팀 호출만 보여 줍니다. 확인된 레드팀 취약점을 블루팀 사건으로 넘기는 기능도 있습니다.
+왼쪽 위 모드 전환기에서 침투 테스트용 **Red**와 방어 조사용 **Blue**를 선택합니다. 로그인과 LLM 설정은 공유하지만, 공격 작업 그래프와 방어 자산·이벤트·경보·사건 데이터는 분리해서 저장합니다.
 
-격리된 Docker 연습 자산은 [테스트 자산 안내](testdata/team-target/README.md)에 따라 띄웁니다. **[조사 → 이벤트]**에서 자산의 JSONL 주소를 자동 수집 소스로 등록하거나 생성된 로그 파일을 직접 가져올 수 있습니다. 자동 수집은 등록한 HTTP(S) JSONL 피드를 주기적으로 읽는 방식이며, 네트워크 패킷 센서나 외부 격리·차단 실행은 포함하지 않습니다. 실제 구독·API 모델을 연결한 대화·분석 결과는 아직 검증하지 않았습니다. 자세한 절차와 API는 [블루팀 모드 사용 가이드](docs/blue-team-guide.md)를 참고하세요.
+| 영역 | 현재 제공 기능 |
+| --- | --- |
+| Red Team | 목표 분해, planner/worker 병렬 실행, 실제 도구 호출, 자산·탐색 이중 그래프, 취약점·보고서, 사람 개입 대화 |
+| Blue Team 조사 | 사건·이벤트·트래픽·탐지 규칙·경보·대응 조치, 증거 선택형 AI 분석, Markdown 보고서 |
+| 자산 수집 | 1회용 등록 토큰과 자산별 자격증명, JSON·JSONL·plain 로그 tail, HTTP JSONL pull, 실시간 패킷 메타데이터 |
+| PCAP | 명시적 동의가 필요한 로컬 링버퍼, 시간·용량 제한, 최대 8 MiB 구간 추출, SHA-256 검증과 사건 연결 |
+| 탐지 엔지니어링 | Sigma 부분 문법, 저장 이벤트 시험·과거 실행, LLM 룰·수집 필터 초안, 자동 시험 후 사람 승인·거절 |
+| CTEM 검증 | 종료된 Red Team 공격 단계를 스냅샷하고 자산 경보와 시간 상관, 미탐지 단계 기반 룰 제안, 기준선 대비 재검증 |
+
+블루팀의 기본 흐름은 **자산 등록 → 수집기 연결 → 이벤트·트래픽 수집 → 규칙 시험·활성화 → 경보·사건 조사 → CTEM 재검증**입니다. 수집기 자격증명은 관리자 API에 접근할 수 없고, 서버가 인증된 연결로부터 자산을 결정합니다. 수집 설정은 선언형 스키마만 허용하며 원격 명령·셸·스크립트 실행 필드는 거부합니다. LLM이 만든 룰과 필터도 자동 검증과 사람 승인을 통과하기 전에는 활성화되지 않습니다.
+
+격리된 Docker 연습 자산은 [테스트 자산 안내](testdata/team-target/README.md)에 따라 띄울 수 있습니다. 자세한 운영 절차와 API는 [블루팀 모드 사용 가이드](docs/blue-team-guide.md), 신뢰 경계와 데이터 흐름은 [블루팀 아키텍처](docs/blue-team-architecture.md), 탐지 규칙 지원 범위는 [탐지 규칙 형식](docs/blue-team-detection-rules.md)을 참고하세요.
 
 ---
 
@@ -104,7 +115,7 @@ ARTEX 는 **자신이 소유하거나 서면으로 명시적 허가를 받은 �
 
 ## 빠른 시작 (Docker Compose)
 
-> **사전 요구:** Docker 와 Docker Compose. 데이터베이스는 **PostgreSQL** 이며 compose 가 함께 띄웁니다. 탐색에는 **LLM** 이 필요합니다(`ANTHROPIC_API_KEY` 또는 `OPENAI_API_KEY`, UI 에서도 설정 가능).
+> **사전 요구:** Docker와 Docker Compose. PostgreSQL은 Compose가 함께 실행합니다. Red Team 자율 실행과 Blue Team AI 분석·제안에는 LLM이 필요하지만, 이벤트 수집·규칙 시험·경보·사건 관리는 LLM 없이도 사용할 수 있습니다.
 
 > **이미지:** `docker-compose.yml` 의 `artex` 서비스는 이 저장소가 릴리스 태그(`v*`)마다 GitHub Container Registry 에 발행하는 한국어판 이미지 `ghcr.io/jiwoochris/artex-ko` 를 받습니다. 기본 태그는 `latest`(가장 최근 릴리스)이고, `.env` 의 `ARTEX_TAG` 로 특정 릴리스에 고정할 수 있습니다. 원본 저장소의 이미지 `autumn27/artex` 는 Docker Hub 에서 내려가 더는 쓰지 않습니다.
 
@@ -117,7 +128,17 @@ docker compose up -d          # artex 이미지 + postgres 를 함께 기동
 #   /setup 은 기동 로그에 찍힌 "설정 토큰"을 요구합니다: docker compose logs artex | grep '설정 토큰'
 ```
 
-이미지에는 자주 쓰는 도구(ripgrep·curl·vim·npm·nmap 등)가 들어 있고, compose 로 기동하면 `./skills` 와 `./data` 는 바인드 마운트로 호스트에 남아 컨테이너를 다시 만들어도 보존됩니다.
+기동 상태는 다음과 같이 확인합니다.
+
+```bash
+docker compose ps
+curl http://localhost:8787/api/health
+# {"ok":true,"service":"artex","version":"..."}
+```
+
+로그인 뒤 왼쪽 위에서 **Blue**로 전환하거나 바로 `http://localhost:8787/blue/assets`를 열면 자산 수집기·PCAP·룰 제안·CTEM 검증 기능을 확인할 수 있습니다. 이미지에는 자주 쓰는 도구(ripgrep·curl·vim·npm·nmap 등)가 들어 있고, `./skills`와 `./data`, PostgreSQL 볼륨은 컨테이너를 다시 만들어도 보존됩니다.
+
+> Compose의 기본 `latest`는 가장 최근에 발행된 릴리스 이미지입니다. 아직 릴리스되지 않은 `main` 브랜치 코드를 확인하려면 아래 소스 빌드 절차로 서버 바이너리와 Docker 이미지를 직접 만들어야 합니다.
 
 ### 그 밖의 설치 방법
 
@@ -136,6 +157,15 @@ docker compose up -d          # artex 이미지 + postgres 를 함께 기동
 > 1) 단계의 `npm ci` 는 빌드에 필요한 devDependencies(예: `@tailwindcss/postcss`)를 함께 설치합니다. 셸에 `NODE_ENV=production` 이 설정돼 있으면 `npm ci` 가 devDependencies 를 건너뛰어 빌드가 `Error: Cannot find module '@tailwindcss/postcss'` 로 실패하므로, 이때는 `npm ci --include=dev` 로 받으십시오.
 
 > 실행은 `./artex` 를 직접 돌리지 말고 `start.sh`(Windows 는 `start.bat`)로 하십시오. 이 스크립트는 종료 코드에 따라 프로그램을 다시 띄우는 감시자이고, UI 의 "원클릭 업데이트"도 이 스크립트가 처리합니다.
+
+자산 측 `artex-collector`는 패킷 캡처 지원을 포함해 별도로 빌드합니다. Linux에는 libpcap 개발 패키지, Windows에는 Npcap SDK/런타임이 필요합니다. 운영체제별 사전 빌드 바이너리는 GitHub Releases에도 함께 첨부됩니다.
+
+```bash
+CGO_ENABLED=1 go build -tags pcap -o artex-collector ./cmd/artex-collector
+./artex-collector enroll --server https://ARTEX-SERVER --token ONE_USE_TOKEN
+./artex-collector run --once   # 연결·설정·수집·전송 1회 점검
+./artex-collector run          # 상주 실행
+```
 
 ---
 
@@ -354,6 +384,32 @@ flowchart TB
 
 이로써 공격 체인은 "이벤트 구동 + 무상태 세션" 환경에서도 안정적으로 진행되고, 중복되지 않고, 순서가 어긋나지 않습니다. 이것이 ARTEX 가 여러 단계의 공격 체인을 자율로 완주하는 핵심입니다.
 
+### Blue Team 수집·탐지·검증 폐곡선
+
+Blue Team은 공격 그래프를 직접 변경하거나 공격을 자동 재실행하지 않습니다. 자산별 최소 권한 수집기가 텔레메트리를 보내면 활성 규칙이 경보를 만들고, 조사자가 사건 증거와 룰 제안을 검토합니다. CTEM 검증은 이미 종료된 Red Team 작업의 공격 단계와 자산 경보를 시간으로 상관해 탐지율을 스냅샷합니다.
+
+```mermaid
+flowchart LR
+  ASSET["보호 자산"] --> COL["artex-collector\n로그 · 패킷 메타데이터 · PCAP 링"]
+  COL -->|"자산별 자격증명 · 제한된 API"| ING["Blue 수집 API"]
+  PULL["파일 · HTTP JSONL"] --> ING
+  ING --> EVT[("이벤트 · 트래픽 · PCAP")]
+  EVT --> RULE["활성 탐지 규칙"]
+  RULE --> ALERT[("경보")]
+  EVT --> CASE["사건 조사 · AI 분석"]
+  ALERT --> CASE
+  RED["종료된 Red Team 작업"] --> VAL["CTEM 검증"]
+  ALERT --> VAL
+  VAL --> MISS["미탐지 단계"]
+  MISS --> SUG["룰 · 수집 필터 초안"]
+  EVT --> SUG
+  SUG --> GATE{"자동 시험 + 사람 승인"}
+  GATE -->|"승인"| RULE
+  GATE -->|"거절"| AUDIT["이력 보존"]
+```
+
+PCAP 링은 기본값이 아니며 `payload: true`와 `payload_consent: true`를 모두 명시해야 합니다. CTEM 결과는 각 실행 시점의 불변 스냅샷으로 저장하므로, 룰을 개선하고 허가된 공격을 다시 실행한 뒤 이전 실행을 기준선으로 지정해 탐지율 변화를 비교할 수 있습니다. 세부 보안 경계는 [블루팀 아키텍처](docs/blue-team-architecture.md)에 정리되어 있습니다.
+
 ---
 
 ## 방어·탐지 자료
@@ -387,10 +443,14 @@ flowchart TB
 
 - 백엔드: `go run ./cmd/artex` (`-tags embedui` 없으면 프런트엔드를 내장하지 않음)
 - 프런트엔드: `cd web && npm run dev` (`/api` 를 백엔드로 프록시, 핫 리로드)
-- 테스트: `go test ./...`
+- 수집기: `CGO_ENABLED=1 go build -tags pcap ./cmd/artex-collector`
+- Go 테스트: `go test ./...`
+- 정적 분석: `go vet ./...`
+- 프런트엔드 검사: `cd web && npm run check && npm run build:static`
+- 문서 내부 링크: `python3 -I scripts/check-doc-links.py`
 - Mock 미리 보기(백엔드 없이): `cd web && NEXT_PUBLIC_MOCK=1 npm run dev`
 
-그 밖의 개발 항목(수동 취약점 재검증 등)은 [`README.zh.md`](README.zh.md#开发)의 "开发"(개발) 절을 참고하십시오.
+PostgreSQL 통합 테스트는 `ARTEX_TEST_PG_DSN`을 지정했을 때 추가로 실행됩니다. Blue Team 기능을 수정할 때는 수집기 인증 경계, 이벤트 중복 제거, 규칙 자동 시험, PCAP 크기·시간 제한, CTEM 기준선 불변성을 함께 검증하십시오.
 
 이 한국어판이 상류 ARTEX 에 더한 변경은 [변경 이력(CHANGELOG.md)](CHANGELOG.md)에 정리되어 있습니다.
 
