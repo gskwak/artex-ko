@@ -27,6 +27,44 @@ export interface BlueAssetActivity {
   action_count?: number;
 }
 
+export interface BlueAssetAgent {
+  id: number;
+  asset_id: number;
+  status: "active" | "revoked";
+  online: boolean;
+  hostname: string;
+  os: string;
+  version: string;
+  interfaces: unknown[];
+  last_seen_at?: string | null;
+  revoked_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BlueEnrollmentToken {
+  id: number;
+  asset_id: number;
+  token: string;
+  expires_at: string;
+}
+
+export interface BlueAgentCredential {
+  agent: BlueAssetAgent;
+  credential: string;
+}
+
+export interface BlueCollectionConfig {
+  id: number;
+  asset_id: number;
+  kind: "log" | "packet";
+  version: number;
+  spec: Record<string, unknown>;
+  created_by: "human" | "agent-draft";
+  approved_at?: string | null;
+  created_at: string;
+}
+
 export interface CreateBlueAsset {
   kind: BlueAssetKind;
   identifier: string;
@@ -54,7 +92,7 @@ function listQuery(query?: BlueAssetListQuery): string {
   return value ? `?${value}` : "";
 }
 
-function json(method: "POST" | "PATCH", body: unknown): RequestInit {
+function json(method: "POST" | "PATCH" | "PUT", body: unknown): RequestInit {
   return { method, body: JSON.stringify(body) };
 }
 
@@ -65,6 +103,16 @@ export const blueAssetsApi = {
   create: (body: CreateBlueAsset) => blueRequest<BlueAsset>("/assets", json("POST", body)),
   patch: (id: number, body: UpdateBlueAsset) => blueRequest<BlueAsset>(`/assets/${id}`, json("PATCH", body)),
   activity: (id: number) => blueRequest<BlueAssetActivity>(`/assets/${id}/activity`),
+  agent: (id: number) => blueRequest<BlueAssetAgent>(`/assets/${id}/agent`),
+  createEnrollmentToken: (id: number) =>
+    blueRequest<BlueEnrollmentToken>(`/assets/${id}/enrollment-tokens`, json("POST", {})),
+  rotateAgentCredential: (id: number) =>
+    blueRequest<BlueAgentCredential>(`/assets/${id}/agent/rotate`, json("POST", {})),
+  revokeAgent: (id: number) => blueRequest<void>(`/assets/${id}/agent`, { method: "DELETE" }),
+  collectionConfig: (id: number, kind: "log" | "packet") =>
+    blueRequest<BlueCollectionConfig>(`/assets/${id}/collection/${kind}`),
+  putCollectionConfig: (id: number, kind: "log" | "packet", spec: Record<string, unknown>) =>
+    blueRequest<BlueCollectionConfig>(`/assets/${id}/collection/${kind}`, json("PUT", { spec })),
   caseAssets: (caseID: number) => blueRequest<BlueCaseAsset[]>(`/cases/${caseID}/assets`),
   linkCaseAsset: (caseID: number, assetID: number) =>
     blueRequest<BlueAsset>(`/cases/${caseID}/assets`, json("POST", { asset_id: assetID })),

@@ -421,11 +421,23 @@ func extractToken(r *http.Request) string {
 }
 
 // requireAuth wraps h with JWT validation.
-// /api/auth/* and /api/health are exempt.
+// /api/auth/*, /api/health, and the explicit collector endpoints are exempt
+// from JWT. Every collector handler performs its own one-time-token or
+// asset-credential check; collector credentials can never reach administrator
+// routes. Keep this allowlist exact so a future route is not public by accident.
+func isBlueAgentPublicRoute(path string) bool {
+	switch path {
+	case "/api/blue/agent/enroll", "/api/blue/agent/heartbeat",
+		"/api/blue/agent/config", "/api/blue/agent/logs":
+		return true
+	}
+	return false
+}
+
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" {
+		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || isBlueAgentPublicRoute(p) {
 			h.ServeHTTP(w, r)
 			return
 		}

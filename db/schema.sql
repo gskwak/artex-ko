@@ -1428,6 +1428,56 @@ DROP TRIGGER IF EXISTS trg_blue_assets_upd ON blue_assets;
 CREATE TRIGGER trg_blue_assets_upd BEFORE UPDATE ON blue_assets
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+-- Asset collectors authenticate independently from the administrator. Raw
+-- enrollment tokens and agent credentials are returned once and never stored.
+CREATE TABLE IF NOT EXISTS blue_enrollment_tokens (
+    id         BIGSERIAL PRIMARY KEY,
+    asset_id   BIGINT NOT NULL REFERENCES blue_assets(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at    TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_blue_enrollment_tokens_asset
+    ON blue_enrollment_tokens(asset_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS blue_asset_agents (
+    id              BIGSERIAL PRIMARY KEY,
+    asset_id        BIGINT NOT NULL UNIQUE REFERENCES blue_assets(id) ON DELETE CASCADE,
+    credential_hash TEXT NOT NULL UNIQUE CHECK (length(credential_hash) = 64),
+    status          TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+    hostname        TEXT NOT NULL DEFAULT '' CHECK (length(hostname) <= 255),
+    os              TEXT NOT NULL DEFAULT '' CHECK (length(os) <= 100),
+    version         TEXT NOT NULL DEFAULT '' CHECK (length(version) <= 100),
+    interfaces      JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(interfaces) = 'array'),
+    last_seen_at    TIMESTAMPTZ,
+    revoked_at      TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_blue_asset_agents_seen
+    ON blue_asset_agents(status, last_seen_at DESC);
+DROP TRIGGER IF EXISTS trg_blue_asset_agents_upd ON blue_asset_agents;
+CREATE TRIGGER trg_blue_asset_agents_upd BEFORE UPDATE ON blue_asset_agents
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Collection settings are immutable, versioned, declarative JSON documents.
+-- Agents only read the latest approved version; no command field is accepted by
+-- the HTTP validation layer.
+CREATE TABLE IF NOT EXISTS blue_collection_configs (
+    id          BIGSERIAL PRIMARY KEY,
+    asset_id    BIGINT NOT NULL REFERENCES blue_assets(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('log','packet')),
+    version     BIGINT NOT NULL CHECK (version > 0),
+    spec        JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(spec) = 'object'),
+    created_by  TEXT NOT NULL DEFAULT 'human' CHECK (created_by IN ('human','agent-draft')),
+    approved_at TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(asset_id, kind, version)
+);
+CREATE INDEX IF NOT EXISTS idx_blue_collection_configs_latest
+    ON blue_collection_configs(asset_id, kind, version DESC);
+
 CREATE TABLE IF NOT EXISTS blue_cases (
     id             BIGSERIAL PRIMARY KEY,
     title          TEXT NOT NULL,

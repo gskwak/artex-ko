@@ -27,6 +27,29 @@ API에서는 `GET, POST /api/blue/assets`로 목록·등록, `GET, PATCH /api/bl
 
 ## 이벤트 가져오기
 
+### 자산 수집기 연결 API (1단계)
+
+자산별 수집기 연결을 위한 서버 API가 제공됩니다. 관리자가 `POST /api/blue/assets/{id}/enrollment-tokens`를 호출하면 30분 동안 유효한 1회용 등록 토큰이 반환됩니다. 수집기는 이 토큰을 `POST /api/blue/agent/enroll`에 보내 자산 전용 자격증명을 한 번 발급받습니다. 서버에는 토큰과 자격증명의 원문이 아닌 해시만 저장됩니다.
+
+등록 뒤 수집기는 자격증명을 Bearer 토큰으로 사용해 `POST /api/blue/agent/heartbeat`, `GET /api/blue/agent/config`, `POST /api/blue/agent/logs`만 호출할 수 있습니다. 이 자격증명으로 관리자 API를 호출할 수 없습니다. 로그 전송은 한 요청에 최대 8 MiB·500건이며, 서버가 인증된 연결에서 `asset_id`를 결정하므로 요청 본문의 `asset_id`와 `case_id`는 사용하지 않습니다. 기존 HTTP JSONL pull 소스는 계속 원격의 `asset_id`를 신뢰하지 않습니다.
+
+관리자는 자산 상세의 **수집기 연결** 영역 또는 `GET /api/blue/assets/{id}/agent`로 연결 상태를 확인하고, 자격증명을 교체하거나 연결을 폐기할 수 있습니다. `GET, PUT /api/blue/assets/{id}/collection/{log|packet}`은 버전이 붙은 선언형 수집 설정을 조회·저장합니다. 명령·셸·스크립트 실행 필드는 거부됩니다.
+
+릴리스의 `artex-collector` 바이너리는 Linux amd64·arm64와 Windows amd64로 제공됩니다. 자산 화면에서 등록 토큰을 발급한 뒤 자산 호스트에서 다음과 같이 등록하고 실행합니다.
+
+```bash
+artex-collector enroll --server https://ARTEX-SERVER --token ONE_USE_TOKEN
+artex-collector run
+```
+
+기본 상태 파일은 운영체제의 사용자 설정 디렉터리 아래 `artex/collector.json`이며 `--state`로 변경할 수 있습니다. `run --once`는 하트비트·설정 확인·수집·전송을 한 번 수행해 설치 점검에 사용할 수 있습니다. 현재 수집기는 파일 경로 또는 glob의 JSON·JSONL·plain 로그 tail과 공통 필드 매핑을 지원합니다. 성공적으로 전송된 완전한 줄까지만 오프셋을 저장하므로 전송 실패나 재시작 뒤에도 같은 외부 ID로 안전하게 재시도합니다. Windows 이벤트 로그, journald, Docker 전용 입력과 패킷 전송은 후속 단계입니다.
+
+화면에서 자격증명을 교체하면 이전 값은 즉시 무효가 됩니다. 화면에 한 번 표시되는 새 값으로 상태 파일을 갱신한 뒤 수집기를 다시 시작합니다.
+
+```bash
+artex-collector credential --value NEW_CREDENTIAL
+```
+
 파일 업로드는 한 요청에 최대 **8 MiB, 500건**을 받습니다. JSON 파일은 이벤트 객체 하나, 이벤트 배열 또는 `events` 배열을 담은 객체를, JSONL/NDJSON은 한 줄에 JSON 객체 하나를 사용합니다. CSV는 첫 줄을 열 이름으로 사용합니다. 파일의 각 이벤트에는 출처(또는 업로드 화면의 기본 출처), 발생 시각과 메시지가 필요합니다. 업로드한 원본 레코드는 `raw`에 보존되고, 시간·출처·이벤트 유형·심각도·자산·메시지는 검색 가능한 공통 필드로 정규화됩니다. 정규화 결과와 원본이 일치하는지 가져온 뒤 확인하세요.
 
 인증된 클라이언트에서는 `POST /api/blue/events/import`에 JSON 요청을 보낼 수 있습니다. 기존 ARTEX 로그인에서 얻은 Bearer 토큰을 사용합니다.
