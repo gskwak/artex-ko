@@ -9,7 +9,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -20,23 +20,26 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useActiveLocale } from "@/i18n/locale-store";
 import { type BlueAsset, type BlueAssetActivity, type BlueAssetKind, blueAssetsApi } from "@/lib/blue-assets-api";
 
-import { BlueEmpty, BlueError, BlueLoading, BluePageHeader, blueDate } from "../_components/blue-ui";
+import { BlueLoading, blueDate } from "../_components/blue-ui";
 import { BlueAssetAgentPanel } from "./blue-asset-agent-panel";
 import { BlueAssetCollectionPanel } from "./blue-asset-collection-panel";
 import { BlueAssetPcapPanel } from "./blue-asset-pcap-panel";
 import { BlueAssetSuggestionPanel } from "./blue-asset-suggestion-panel";
 import { BlueAssetValidationPanel } from "./blue-asset-validation-panel";
 
-const PAGE_SIZE = 100;
 const KINDS: BlueAssetKind[] = ["host", "ip", "domain", "service", "application", "other"];
-const labels = {
+
+const copy = {
   en: {
-    title: "Blue Team assets",
-    description: "Identify systems involved in defensive investigations. Red Team assets remain separate.",
+    title: "Assets",
+    total: "Total assets",
     add: "Add asset",
     edit: "Edit asset",
     refresh: "Refresh",
@@ -50,26 +53,24 @@ const labels = {
     notes: "Notes",
     status: "Status",
     updated: "Updated",
+    actions: "Actions",
+    view: "View",
     save: "Save",
+    saving: "Saving…",
     cancel: "Cancel",
     archive: "Archive",
     restore: "Restore",
     loading: "Loading assets…",
-    saving: "Saving…",
-    more: "Load more",
-    view: "View",
-    empty: "No assets match this view. Add a system to link it with evidence and cases.",
-    select: "Select an asset to view its investigation history.",
+    empty: "No assets match this view.",
     activity: "Related investigation records",
     cases: "Cases",
     events: "Events",
-    actions: "Response actions",
+    responseActions: "Response actions",
     noActivity: "No linked records yet.",
-    archiveHelp: "Archived assets keep existing evidence links but cannot receive new ones.",
+    description: "Blue Team assets are stored separately from Red Team task assets.",
     saved: "Asset saved.",
     failed: "Could not save the asset.",
-    loadFailed: "Could not load assets.",
-    kindNames: {
+    kinds: {
       host: "Host",
       ip: "IP address",
       domain: "Domain",
@@ -79,8 +80,8 @@ const labels = {
     },
   },
   ko: {
-    title: "블루팀 자산",
-    description: "방어 조사에 사용되는 시스템을 식별합니다. 레드팀 자산 목록과는 별개입니다.",
+    title: "자산",
+    total: "전체 자산",
     add: "자산 추가",
     edit: "자산 수정",
     refresh: "새로고침",
@@ -94,26 +95,24 @@ const labels = {
     notes: "메모",
     status: "상태",
     updated: "수정 시각",
+    actions: "작업",
+    view: "보기",
     save: "저장",
+    saving: "저장 중…",
     cancel: "취소",
     archive: "보관",
     restore: "복원",
     loading: "자산을 불러오는 중…",
-    saving: "저장 중…",
-    more: "더 보기",
-    view: "보기",
-    empty: "표시할 자산이 없습니다. 자산을 추가해 증거와 사건에 연결하세요.",
-    select: "자산을 선택하면 관련 조사 이력을 확인할 수 있습니다.",
+    empty: "표시할 자산이 없습니다.",
     activity: "관련 조사 기록",
     cases: "사건",
     events: "이벤트",
-    actions: "대응 조치",
+    responseActions: "대응 조치",
     noActivity: "연결된 기록이 없습니다.",
-    archiveHelp: "보관한 자산의 기존 증거 연결은 유지되며 새 연결은 할 수 없습니다.",
+    description: "블루팀 자산은 레드팀 작업 자산과 분리해 저장합니다.",
     saved: "자산을 저장했습니다.",
     failed: "자산을 저장하지 못했습니다.",
-    loadFailed: "자산을 불러오지 못했습니다.",
-    kindNames: {
+    kinds: {
       host: "호스트",
       ip: "IP 주소",
       domain: "도메인",
@@ -123,8 +122,8 @@ const labels = {
     },
   },
   zh: {
-    title: "蓝队资产",
-    description: "识别防御调查中的系统。红队资产清单保持独立。",
+    title: "资产",
+    total: "资产总数",
     add: "添加资产",
     edit: "编辑资产",
     refresh: "刷新",
@@ -138,31 +137,28 @@ const labels = {
     notes: "备注",
     status: "状态",
     updated: "更新时间",
+    actions: "操作",
+    view: "查看",
     save: "保存",
+    saving: "保存中…",
     cancel: "取消",
     archive: "归档",
     restore: "恢复",
     loading: "正在加载资产…",
-    saving: "保存中…",
-    more: "加载更多",
-    view: "查看",
-    empty: "没有匹配的资产。添加系统后可将其关联到证据和案件。",
-    select: "选择资产以查看相关调查记录。",
+    empty: "没有匹配的资产。",
     activity: "相关调查记录",
     cases: "案件",
     events: "事件",
-    actions: "响应操作",
+    responseActions: "响应操作",
     noActivity: "尚无关联记录。",
-    archiveHelp: "归档资产保留现有证据关联，但不能添加新关联。",
+    description: "蓝队资产与红队任务资产分开存储。",
     saved: "资产已保存。",
     failed: "无法保存资产。",
-    loadFailed: "无法加载资产。",
-    kindNames: { host: "主机", ip: "IP 地址", domain: "域名", service: "服务", application: "应用程序", other: "其他" },
+    kinds: { host: "主机", ip: "IP 地址", domain: "域名", service: "服务", application: "应用程序", other: "其他" },
   },
   es: {
-    title: "Activos del equipo azul",
-    description:
-      "Identifique los sistemas de las investigaciones defensivas. Los activos del equipo rojo están separados.",
+    title: "Activos",
+    total: "Activos totales",
     add: "Añadir activo",
     edit: "Editar activo",
     refresh: "Actualizar",
@@ -176,26 +172,24 @@ const labels = {
     notes: "Notas",
     status: "Estado",
     updated: "Actualizado",
+    actions: "Acciones",
+    view: "Ver",
     save: "Guardar",
+    saving: "Guardando…",
     cancel: "Cancelar",
     archive: "Archivar",
     restore: "Restaurar",
     loading: "Cargando activos…",
-    saving: "Guardando…",
-    more: "Cargar más",
-    view: "Ver",
-    empty: "No hay activos en esta vista. Añada un sistema para vincularlo con pruebas y casos.",
-    select: "Seleccione un activo para ver su historial de investigación.",
-    activity: "Registros de investigación relacionados",
+    empty: "No hay activos en esta vista.",
+    activity: "Registros relacionados",
     cases: "Casos",
     events: "Eventos",
-    actions: "Acciones de respuesta",
+    responseActions: "Acciones de respuesta",
     noActivity: "No hay registros vinculados.",
-    archiveHelp: "Los activos archivados conservan los vínculos existentes, pero no admiten nuevos.",
+    description: "Los activos azules se almacenan separados de los activos rojos.",
     saved: "Activo guardado.",
     failed: "No se pudo guardar el activo.",
-    loadFailed: "No se pudieron cargar los activos.",
-    kindNames: {
+    kinds: {
       host: "Equipo",
       ip: "Dirección IP",
       domain: "Dominio",
@@ -211,16 +205,13 @@ const blankForm: AssetForm = { kind: "host", identifier: "", label: "", notes: "
 
 export default function BlueAssetsPage() {
   const locale = useActiveLocale();
-  const t = labels[locale];
+  const t = copy[locale] ?? copy.en;
   const [assets, setAssets] = React.useState<BlueAsset[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [loadingMore, setLoadingMore] = React.useState(false);
-  const [hasMore, setHasMore] = React.useState(false);
-  const [offset, setOffset] = React.useState(0);
-  const [error, setError] = React.useState("");
   const [search, setSearch] = React.useState("");
   const [query, setQuery] = React.useState("");
   const [status, setStatus] = React.useState<"all" | "active" | "archived">("all");
+  const [kind, setKind] = React.useState<"all" | BlueAssetKind>("all");
   const [selected, setSelected] = React.useState<BlueAsset | null>(null);
   const [activity, setActivity] = React.useState<BlueAssetActivity | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
@@ -229,88 +220,56 @@ export default function BlueAssetsPage() {
   const [form, setForm] = React.useState<AssetForm>(blankForm);
   const [saving, setSaving] = React.useState(false);
   const [changingStatus, setChangingStatus] = React.useState(false);
-  const listVersion = React.useRef(0);
-  const detailVersion = React.useRef(0);
+  const [reload, setReload] = React.useState(0);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const load = React.useCallback(async () => {
-    const version = ++listVersion.current;
-    setLoading(true);
-    setError("");
-    try {
-      const page = await blueAssetsApi.list({
-        q: query,
-        status: status === "all" ? undefined : status,
-        limit: PAGE_SIZE + 1,
-      });
-      if (version !== listVersion.current) return;
-      setAssets(page.slice(0, PAGE_SIZE));
-      setOffset(Math.min(page.length, PAGE_SIZE));
-      setHasMore(page.length > PAGE_SIZE);
-    } catch (cause) {
-      if (version === listVersion.current) setError(cause instanceof Error ? cause.message : t.loadFailed);
-    } finally {
-      if (version === listVersion.current) setLoading(false);
-    }
-  }, [query, status, t.loadFailed]);
-
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload is an explicit refresh trigger.
   React.useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    setLoading(true);
+    blueAssetsApi
+      .list({ q: query, status: status === "all" ? undefined : status, limit: 200 })
+      .then((items) => {
+        if (active) setAssets(items);
+      })
+      .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : t.failed))
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [query, status, reload, t.failed]);
 
-  async function loadMore() {
-    if (loadingMore || !hasMore) return;
-    const version = listVersion.current;
-    setLoadingMore(true);
-    try {
-      const page = await blueAssetsApi.list({
-        q: query,
-        status: status === "all" ? undefined : status,
-        limit: PAGE_SIZE + 1,
-        offset,
-      });
-      if (version !== listVersion.current) return;
-      setAssets((current) => {
-        const known = new Set(current.map((item) => item.id));
-        return [...current, ...page.slice(0, PAGE_SIZE).filter((item) => !known.has(item.id))];
-      });
-      setOffset(offset + Math.min(page.length, PAGE_SIZE));
-      setHasMore(page.length > PAGE_SIZE);
-    } catch (cause) {
-      if (version === listVersion.current) toast.error(cause instanceof Error ? cause.message : t.loadFailed);
-    } finally {
-      if (version === listVersion.current) setLoadingMore(false);
-    }
-  }
+  const counts = React.useMemo(
+    () => Object.fromEntries(KINDS.map((item) => [item, assets.filter((asset) => asset.kind === item).length])),
+    [assets],
+  );
+  const visibleAssets = kind === "all" ? assets : assets.filter((asset) => asset.kind === kind);
 
   const selectAsset = React.useCallback(
     async (id: number) => {
-      const version = ++detailVersion.current;
       setDetailLoading(true);
-      setActivity(null);
       try {
         const [asset, history] = await Promise.all([blueAssetsApi.get(id), blueAssetsApi.activity(id)]);
-        if (version !== detailVersion.current) return;
         setSelected(asset);
         setActivity(history);
       } catch (cause) {
-        if (version === detailVersion.current) toast.error(cause instanceof Error ? cause.message : t.loadFailed);
+        toast.error(cause instanceof Error ? cause.message : t.failed);
       } finally {
-        if (version === detailVersion.current) setDetailLoading(false);
+        setDetailLoading(false);
       }
     },
-    [t.loadFailed],
+    [t.failed],
   );
 
   React.useEffect(() => {
     const raw = new URLSearchParams(window.location.search).get("asset");
-    if (!raw || !/^\d+$/.test(raw)) return;
-    const id = Number(raw);
-    if (Number.isSafeInteger(id) && id > 0) void selectAsset(id);
+    if (raw && /^\d+$/.test(raw)) void selectAsset(Number(raw));
   }, [selectAsset]);
 
   function openForm(asset?: BlueAsset) {
@@ -327,15 +286,15 @@ export default function BlueAssetsPage() {
     setSaving(true);
     try {
       const payload = {
-        kind: form.kind,
+        ...form,
         identifier: form.identifier.trim(),
         label: form.label.trim(),
         notes: form.notes.trim(),
       };
       const asset = editing ? await blueAssetsApi.patch(editing.id, payload) : await blueAssetsApi.create(payload);
       setFormOpen(false);
-      void load();
-      void selectAsset(asset.id);
+      setReload((value) => value + 1);
+      await selectAsset(asset.id);
       toast.success(t.saved);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : t.failed);
@@ -351,7 +310,7 @@ export default function BlueAssetsPage() {
         status: asset.status === "active" ? "archived" : "active",
       });
       setSelected(updated);
-      void load();
+      setReload((value) => value + 1);
       toast.success(t.saved);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : t.failed);
@@ -361,197 +320,182 @@ export default function BlueAssetsPage() {
   }
 
   return (
-    <div className="space-y-5 pb-6">
-      <BluePageHeader
-        title={t.title}
-        description={t.description}
-        actions={
-          <>
-            <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>
-              <RefreshCw className={loading ? "animate-spin" : ""} />
-              {t.refresh}
-            </Button>
-            <Button size="sm" onClick={() => openForm()}>
-              <Plus />
-              {t.add}
-            </Button>
-          </>
-        }
-      />
+    <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-4">
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-xl font-semibold tracking-tight">{t.title}</h1>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-muted-foreground">
+            {t.total} <span className="tabular-nums">{assets.length}</span>
+          </span>
+          <Button variant="outline" size="sm" onClick={() => setReload((value) => value + 1)} disabled={loading}>
+            <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />
+            {t.refresh}
+          </Button>
+          <Button size="sm" onClick={() => openForm()}>
+            <Plus />
+            {t.add}
+          </Button>
+        </div>
+      </div>
 
-      <Card>
-        <CardContent className="flex flex-wrap items-center gap-3 pt-6">
-          <div className="relative min-w-56 flex-1">
-            <Search
-              className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground"
-              aria-hidden="true"
-            />
+      <Tabs
+        value={kind}
+        onValueChange={(value) => setKind(value as typeof kind)}
+        className="flex min-h-0 flex-1 flex-col gap-4"
+      >
+        <div className="overflow-x-auto overflow-y-hidden">
+          <TabsList>
+            <TabsTrigger value="all">
+              {t.all}
+              <span className="ml-1 tabular-nums text-muted-foreground">{assets.length}</span>
+            </TabsTrigger>
+            {KINDS.map((item) => (
+              <TabsTrigger key={item} value={item}>
+                {t.kinds[item]}
+                <span className="ml-1 tabular-nums text-muted-foreground">{counts[item]}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative max-w-sm flex-1">
+            <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              aria-label={t.search}
+              className="h-8 pl-8"
               placeholder={t.search}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              className="pl-9"
             />
           </div>
-          <Label htmlFor="blue-asset-status" className="sr-only">
-            {t.status}
-          </Label>
           <select
-            id="blue-asset-status"
             value={status}
             onChange={(event) => setStatus(event.target.value as typeof status)}
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+            className="h-8 rounded-md border border-input bg-background px-3 text-sm"
           >
             <option value="all">{t.all}</option>
             <option value="active">{t.active}</option>
             <option value="archived">{t.archived}</option>
           </select>
-        </CardContent>
-      </Card>
-
-      {error && <BlueError message={error} retry={() => void load()} retryLabel={t.refresh} />}
-      {loading ? (
-        <BlueLoading label={t.loading} />
-      ) : assets.length === 0 ? (
-        <BlueEmpty message={t.empty} />
-      ) : (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,0.7fr)]">
-          <div className="space-y-3">
-            <Card>
-              <CardContent className="divide-y p-0">
-                {assets.map((asset) => (
-                  <div key={asset.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                    <div className="min-w-0">
-                      <div className="font-medium break-all">{asset.label || asset.identifier}</div>
-                      <div className="text-xs text-muted-foreground break-all">
-                        #{asset.id} · {asset.identifier} · {t.kindNames[asset.kind]}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
+        </div>
+        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+          <div className="min-h-0 flex-1 overflow-auto">
+            <Table>
+              <TableHeader className="sticky top-0 z-10 bg-card">
+                <TableRow>
+                  <TableHead>{t.label}</TableHead>
+                  <TableHead>{t.identifier}</TableHead>
+                  <TableHead className="w-36">{t.kind}</TableHead>
+                  <TableHead className="w-28">{t.status}</TableHead>
+                  <TableHead className="w-40">{t.updated}</TableHead>
+                  <TableHead className="w-24 text-right">{t.actions}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {loading ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-12 text-center">
+                      <BlueLoading label={t.loading} />
+                    </TableCell>
+                  </TableRow>
+                ) : null}
+                {!loading && visibleAssets.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
+                      {t.empty}
+                    </TableCell>
+                  </TableRow>
+                ) : null}
+                {visibleAssets.map((asset) => (
+                  <TableRow key={asset.id} className="cursor-pointer" onClick={() => void selectAsset(asset.id)}>
+                    <TableCell className="font-medium">{asset.label || "—"}</TableCell>
+                    <TableCell className="font-mono text-xs">{asset.identifier}</TableCell>
+                    <TableCell>
+                      <Badge variant="outline">{t.kinds[asset.kind]}</Badge>
+                    </TableCell>
+                    <TableCell>
                       <Badge variant={asset.status === "active" ? "secondary" : "outline"}>{t[asset.status]}</Badge>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {blueDate(asset.updated_at, locale)}
+                    </TableCell>
+                    <TableCell className="text-right">
                       <Button
+                        variant="ghost"
                         size="sm"
-                        variant={selected?.id === asset.id ? "secondary" : "outline"}
-                        onClick={() => void selectAsset(asset.id)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void selectAsset(asset.id);
+                        }}
                       >
                         {t.view}
                       </Button>
-                    </div>
-                  </div>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </CardContent>
-            </Card>
-            {hasMore && (
-              <Button variant="outline" onClick={() => void loadMore()} disabled={loadingMore}>
-                {t.more}
-              </Button>
-            )}
+              </TableBody>
+            </Table>
           </div>
+        </Card>
+      </Tabs>
 
-          <Card className="h-fit">
-            {detailLoading ? (
-              <BlueLoading label={t.loading} />
-            ) : selected ? (
-              <>
-                <CardHeader>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <CardTitle className="break-all">{selected.label || selected.identifier}</CardTitle>
-                      <p className="mt-1 text-xs text-muted-foreground break-all">
-                        #{selected.id} · {selected.identifier}
-                      </p>
-                    </div>
-                    <Badge variant={selected.status === "active" ? "secondary" : "outline"}>{t[selected.status]}</Badge>
+      <Sheet
+        open={selected !== null || detailLoading}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelected(null);
+            setActivity(null);
+          }
+        }}
+      >
+        <SheetContent className="w-full! max-w-none! overflow-y-auto p-0 sm:w-[46rem]! sm:max-w-[46rem]!">
+          {detailLoading && !selected ? <BlueLoading label={t.loading} /> : null}
+          {selected ? (
+            <>
+              <SheetHeader className="border-b p-6">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <SheetTitle>{selected.label || selected.identifier}</SheetTitle>
+                    <SheetDescription>
+                      #{selected.id} · {selected.identifier}
+                    </SheetDescription>
                   </div>
-                </CardHeader>
-                <CardContent className="space-y-5 text-sm">
-                  <dl className="grid grid-cols-[7rem_1fr] gap-2">
-                    <dt className="text-muted-foreground">{t.kind}</dt>
-                    <dd>{t.kindNames[selected.kind]}</dd>
-                    <dt className="text-muted-foreground">{t.notes}</dt>
-                    <dd className="whitespace-pre-wrap break-words">{selected.notes || "—"}</dd>
-                    <dt className="text-muted-foreground">{t.updated}</dt>
-                    <dd>{blueDate(selected.updated_at, locale)}</dd>
-                  </dl>
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" onClick={() => openForm(selected)}>
-                      {t.edit}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void changeStatus(selected)}
-                      disabled={changingStatus}
-                    >
-                      <Archive className="size-4" />
-                      {selected.status === "active" ? t.archive : t.restore}
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{t.archiveHelp}</p>
-                  <BlueAssetAgentPanel asset={selected} locale={locale} />
-                  <BlueAssetCollectionPanel asset={selected} locale={locale} />
-                  <BlueAssetPcapPanel asset={selected} locale={locale} />
-                  <BlueAssetSuggestionPanel asset={selected} locale={locale} />
-                  <BlueAssetValidationPanel asset={selected} locale={locale} />
-                  <div className="space-y-3 border-t pt-4">
-                    <h2 className="font-semibold">{t.activity}</h2>
-                    {activity && activity.cases.length + activity.events.length + activity.actions.length === 0 && (
-                      <p className="text-muted-foreground">{t.noActivity}</p>
-                    )}
-                    {activity && activity.cases.length > 0 && (
-                      <section className="space-y-1">
-                        <h3 className="font-medium">
-                          {t.cases} · {activity.case_count ?? activity.cases.length}
-                        </h3>
-                        {activity.cases.map((item) => (
-                          <Link
-                            key={item.id}
-                            href={`/blue/cases/detail?id=${item.id}`}
-                            className="block text-primary hover:underline"
-                          >
-                            #{item.id} {item.title}
-                          </Link>
-                        ))}
-                      </section>
-                    )}
-                    {activity && activity.events.length > 0 && (
-                      <section className="space-y-1">
-                        <h3 className="font-medium">
-                          {t.events} · {activity.event_count ?? activity.events.length}
-                        </h3>
-                        {activity.events.map((item) => (
-                          <Link
-                            key={item.id}
-                            href={`/blue/events?event=${item.id}`}
-                            className="block text-primary hover:underline"
-                          >
-                            #{item.id} {item.event_type}
-                          </Link>
-                        ))}
-                      </section>
-                    )}
-                    {activity && activity.actions.length > 0 && (
-                      <section className="space-y-1">
-                        <h3 className="font-medium">
-                          {t.actions} · {activity.action_count ?? activity.actions.length}
-                        </h3>
-                        {activity.actions.map((item) => (
-                          <Link key={item.id} href="/blue/actions" className="block text-primary hover:underline">
-                            #{item.id} {item.kind}
-                          </Link>
-                        ))}
-                      </section>
-                    )}
-                  </div>
-                </CardContent>
-              </>
-            ) : (
-              <CardContent className="py-10 text-center text-sm text-muted-foreground">{t.select}</CardContent>
-            )}
-          </Card>
-        </div>
-      )}
+                  <Badge variant={selected.status === "active" ? "secondary" : "outline"}>{t[selected.status]}</Badge>
+                </div>
+              </SheetHeader>
+              <div className="space-y-5 p-6">
+                <dl className="grid grid-cols-[7rem_1fr] gap-2 text-sm">
+                  <dt className="text-muted-foreground">{t.kind}</dt>
+                  <dd>{t.kinds[selected.kind]}</dd>
+                  <dt className="text-muted-foreground">{t.notes}</dt>
+                  <dd className="whitespace-pre-wrap break-words">{selected.notes || "—"}</dd>
+                  <dt className="text-muted-foreground">{t.updated}</dt>
+                  <dd>{blueDate(selected.updated_at, locale)}</dd>
+                </dl>
+                <div className="flex gap-2">
+                  <Button size="sm" variant="outline" onClick={() => openForm(selected)}>
+                    {t.edit}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={changingStatus}
+                    onClick={() => void changeStatus(selected)}
+                  >
+                    <Archive className="size-4" />
+                    {selected.status === "active" ? t.archive : t.restore}
+                  </Button>
+                </div>
+                <BlueAssetAgentPanel asset={selected} locale={locale} />
+                <BlueAssetCollectionPanel asset={selected} locale={locale} />
+                <BlueAssetPcapPanel asset={selected} locale={locale} />
+                <BlueAssetSuggestionPanel asset={selected} locale={locale} />
+                <BlueAssetValidationPanel asset={selected} locale={locale} />
+                <Activity history={activity} t={t} />
+              </div>
+            </>
+          ) : null}
+        </SheetContent>
+      </Sheet>
 
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
         <DialogContent>
@@ -561,46 +505,42 @@ export default function BlueAssetsPage() {
           </DialogHeader>
           <form className="space-y-4" onSubmit={(event) => void saveAsset(event)}>
             <div className="space-y-1.5">
-              <Label htmlFor="blue-asset-kind">{t.kind}</Label>
+              <Label htmlFor="blue-kind">{t.kind}</Label>
               <select
-                id="blue-asset-kind"
+                id="blue-kind"
                 value={form.kind}
                 onChange={(event) => setForm({ ...form, kind: event.target.value as BlueAssetKind })}
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
               >
-                {KINDS.map((kind) => (
-                  <option key={kind} value={kind}>
-                    {t.kindNames[kind]}
+                {KINDS.map((item) => (
+                  <option key={item} value={item}>
+                    {t.kinds[item]}
                   </option>
                 ))}
               </select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="blue-asset-identifier">{t.identifier}</Label>
+              <Label htmlFor="blue-identifier">{t.identifier}</Label>
               <Input
-                id="blue-asset-identifier"
+                id="blue-identifier"
                 required
-                maxLength={500}
                 value={form.identifier}
                 onChange={(event) => setForm({ ...form, identifier: event.target.value })}
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="blue-asset-label">{t.label}</Label>
+              <Label htmlFor="blue-label">{t.label}</Label>
               <Input
-                id="blue-asset-label"
+                id="blue-label"
                 required
-                maxLength={200}
                 value={form.label}
                 onChange={(event) => setForm({ ...form, label: event.target.value })}
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="blue-asset-notes">{t.notes}</Label>
+              <Label htmlFor="blue-notes">{t.notes}</Label>
               <Textarea
-                id="blue-asset-notes"
-                maxLength={10000}
-                rows={4}
+                id="blue-notes"
                 value={form.notes}
                 onChange={(event) => setForm({ ...form, notes: event.target.value })}
               />
@@ -609,13 +549,47 @@ export default function BlueAssetsPage() {
               <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
                 {t.cancel}
               </Button>
-              <Button type="submit" disabled={saving || !form.identifier.trim() || !form.label.trim()}>
+              <Button type="submit" disabled={saving}>
                 {saving ? t.saving : t.save}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function Activity({ history, t }: { history: BlueAssetActivity | null; t: (typeof copy)[keyof typeof copy] }) {
+  if (!history) return null;
+  const empty = history.cases.length + history.events.length + history.actions.length === 0;
+  return (
+    <div className="space-y-3 border-t pt-4">
+      <h2 className="font-semibold">{t.activity}</h2>
+      {empty ? <p className="text-sm text-muted-foreground">{t.noActivity}</p> : null}
+      {history.cases.map((item) => (
+        <Link
+          key={`case-${item.id}`}
+          href={`/blue/cases/detail?id=${item.id}`}
+          className="block text-sm text-primary hover:underline"
+        >
+          {t.cases} #{item.id} · {item.title}
+        </Link>
+      ))}
+      {history.events.map((item) => (
+        <Link
+          key={`event-${item.id}`}
+          href={`/blue/events?event=${item.id}`}
+          className="block text-sm text-primary hover:underline"
+        >
+          {t.events} #{item.id} · {item.event_type}
+        </Link>
+      ))}
+      {history.actions.map((item) => (
+        <Link key={`action-${item.id}`} href="/blue/actions" className="block text-sm text-primary hover:underline">
+          {t.responseActions} #{item.id} · {item.kind}
+        </Link>
+      ))}
     </div>
   );
 }
