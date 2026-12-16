@@ -29,6 +29,7 @@ import { BlueAssetAgentPanel } from "./blue-asset-agent-panel";
 import { BlueAssetCollectionPanel } from "./blue-asset-collection-panel";
 import { BlueAssetPcapPanel } from "./blue-asset-pcap-panel";
 import { BlueAssetSuggestionPanel } from "./blue-asset-suggestion-panel";
+import { BlueAssetValidationPanel } from "./blue-asset-validation-panel";
 
 const PAGE_SIZE = 100;
 const KINDS: BlueAssetKind[] = ["host", "ip", "domain", "service", "application", "other"];
@@ -492,6 +493,7 @@ export default function BlueAssetsPage() {
                   <BlueAssetCollectionPanel asset={selected} locale={locale} />
                   <BlueAssetPcapPanel asset={selected} locale={locale} />
                   <BlueAssetSuggestionPanel asset={selected} locale={locale} />
+                  <BlueAssetValidationPanel asset={selected} locale={locale} />
                   <div className="space-y-3 border-t pt-4">
                     <h2 className="font-semibold">{t.activity}</h2>
                     {activity && activity.cases.length + activity.events.length + activity.actions.length === 0 && (

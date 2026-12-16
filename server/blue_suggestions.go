@@ -58,7 +58,7 @@ func blueTestSuggestedRule(ctx context.Context, pg *db.DB, assetID int64, rule d
 	return result, nil
 }
 
-func blueSuggestionInput(ctx context.Context, pg *db.DB, asset *db.BlueAsset, eventLimit int) (suggestion.Input, error) {
+func blueSuggestionInput(ctx context.Context, pg *db.DB, asset *db.BlueAsset, eventLimit int, validationRunID *int64) (suggestion.Input, error) {
 	configs, err := pg.ListBlueCollectionConfigs(ctx, asset.ID)
 	if err != nil {
 		return suggestion.Input{}, err
@@ -91,6 +91,24 @@ func blueSuggestionInput(ctx context.Context, pg *db.DB, asset *db.BlueAsset, ev
 			ID: rule.ID, Name: rule.Name, Definition: rule.Definition, Enabled: rule.Enabled,
 		})
 	}
+	if validationRunID != nil {
+		validation, err := pg.GetBlueValidation(ctx, *validationRunID)
+		if err != nil {
+			return suggestion.Input{}, err
+		}
+		if validation == nil || validation.Run.AssetID != asset.ID {
+			return suggestion.Input{}, db.ErrBlueValidationUnavailable
+		}
+		for _, step := range validation.Steps {
+			if step.Detected || len(in.MissedSteps) >= 100 {
+				continue
+			}
+			in.MissedSteps = append(in.MissedSteps, suggestion.MissedStep{
+				ValidationRunID: validation.Run.ID, RedTaskID: validation.Run.RedTaskID,
+				RedIntentID: step.RedIntentID, Title: step.Title, StartAt: step.StartAt, EndAt: step.EndAt,
+			})
+		}
+	}
 	return in, nil
 }
 
@@ -104,7 +122,8 @@ func (s *Server) blueCreateAssetSuggestions(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var req struct {
-		EventLimit int `json:"event_limit"`
+		EventLimit      int    `json:"event_limit"`
+		ValidationRunID *int64 `json:"validation_run_id"`
 	}
 	if !decodeBlueJSON(w, r, &req) {
 		return
@@ -114,6 +133,10 @@ func (s *Server) blueCreateAssetSuggestions(w http.ResponseWriter, r *http.Reque
 	}
 	if req.EventLimit < 1 || req.EventLimit > suggestion.MaxEvents {
 		writeErr(w, http.StatusBadRequest, "event_limit must be between 1 and 60")
+		return
+	}
+	if req.ValidationRunID != nil && *req.ValidationRunID <= 0 {
+		writeErr(w, http.StatusBadRequest, "validation_run_id must be positive")
 		return
 	}
 	asset, err := pg.GetBlueAsset(r.Context(), assetID)
@@ -129,7 +152,11 @@ func (s *Server) blueCreateAssetSuggestions(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusConflict, "archive asset cannot receive suggestions")
 		return
 	}
-	input, err := blueSuggestionInput(r.Context(), pg, asset, req.EventLimit)
+	input, err := blueSuggestionInput(r.Context(), pg, asset, req.EventLimit, req.ValidationRunID)
+	if errors.Is(err, db.ErrBlueValidationUnavailable) {
+		writeErr(w, http.StatusConflict, "validation run is unavailable for this asset")
+		return
+	}
 	if err != nil {
 		blueInternal(w, err)
 		return
@@ -188,7 +215,7 @@ func (s *Server) blueCreateAssetSuggestions(w http.ResponseWriter, r *http.Reque
 		draftJSON, _ := json.Marshal(draft)
 		testJSON, _ := json.Marshal(testResult)
 		stored, err := pg.CreateBlueSuggestion(r.Context(), db.BlueSuggestion{
-			AssetID: assetID, Kind: "rule", Draft: draftJSON, TestResult: testJSON, RuleID: &storedRule.ID,
+			AssetID: assetID, ValidationRunID: req.ValidationRunID, Kind: "rule", Draft: draftJSON, TestResult: testJSON, RuleID: &storedRule.ID,
 		})
 		if err != nil {
 			_, _ = pg.ExecContext(r.Context(), `DELETE FROM blue_rules WHERE id=$1 AND status='draft' AND origin='agent'`, storedRule.ID)
@@ -214,7 +241,7 @@ func (s *Server) blueCreateAssetSuggestions(w http.ResponseWriter, r *http.Reque
 		}
 		draftJSON, _ := json.Marshal(draft)
 		stored, err := pg.CreateBlueSuggestion(r.Context(), db.BlueSuggestion{
-			AssetID: assetID, Kind: "filter", Draft: draftJSON, TestResult: json.RawMessage(`{"validated":true}`),
+			AssetID: assetID, ValidationRunID: req.ValidationRunID, Kind: "filter", Draft: draftJSON, TestResult: json.RawMessage(`{"validated":true}`),
 		})
 		if err != nil {
 			blueInternal(w, err)

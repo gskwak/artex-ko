@@ -68,6 +68,7 @@ export interface BlueCollectionConfig {
 export interface BlueSuggestion {
   id: number;
   asset_id: number;
+  validation_run_id?: number | null;
   kind: "rule" | "filter";
   status: "pending" | "approved" | "rejected";
   draft: Record<string, unknown>;
@@ -105,6 +106,37 @@ export interface BluePcapRequest {
   status: "pending" | "uploaded" | "expired";
   created_at: string;
   fulfilled_at?: string | null;
+}
+
+export interface BlueValidationRun {
+  id: number;
+  asset_id: number;
+  red_task_id: number;
+  baseline_run_id?: number | null;
+  start_at: string;
+  end_at: string;
+  total_steps: number;
+  detected_steps: number;
+  baseline_total_steps?: number | null;
+  baseline_detected_steps?: number | null;
+  created_at: string;
+}
+
+export interface BlueValidationStep {
+  id: number;
+  run_id: number;
+  red_intent_id: number;
+  title: string;
+  start_at: string;
+  end_at: string;
+  detected: boolean;
+  alert_ids: number[];
+  event_ids: number[];
+}
+
+export interface BlueValidationDetail {
+  run: BlueValidationRun;
+  steps: BlueValidationStep[];
 }
 
 export interface CreateBlueAsset {
@@ -171,8 +203,11 @@ export const blueAssetsApi = {
   putCollectionConfig: (id: number, kind: "log" | "packet", spec: Record<string, unknown>) =>
     blueRequest<BlueCollectionConfig>(`/assets/${id}/collection/${kind}`, json("PUT", { spec })),
   suggestions: (id: number) => blueRequest<BlueSuggestion[]>(`/assets/${id}/suggestions?limit=100`),
-  generateSuggestions: (id: number) =>
-    blueRequest<BlueSuggestionRun>(`/assets/${id}/suggestions`, json("POST", { event_limit: 60 })),
+  generateSuggestions: (id: number, validationRunID?: number) =>
+    blueRequest<BlueSuggestionRun>(
+      `/assets/${id}/suggestions`,
+      json("POST", { event_limit: 60, ...(validationRunID ? { validation_run_id: validationRunID } : {}) }),
+    ),
   decideSuggestion: (id: number, decision: "approved" | "rejected", note = "") =>
     blueRequest<BlueSuggestion>(`/suggestions/${id}/decision`, json("POST", { decision, note })),
   pcapFiles: (id: number) => blueRequest<BluePcapFile[]>(`/assets/${id}/pcaps`),
@@ -180,6 +215,12 @@ export const blueAssetsApi = {
   requestPcap: (id: number, body: { start_at: string; end_at: string; case_id?: number }) =>
     blueRequest<BluePcapRequest>(`/assets/${id}/pcap-requests`, json("POST", body)),
   downloadPcap,
+  validations: (id: number) => blueRequest<BlueValidationRun[]>(`/assets/${id}/validations`),
+  validation: (id: number) => blueRequest<BlueValidationDetail>(`/validations/${id}`),
+  createValidation: (
+    id: number,
+    body: { red_task_id: number; baseline_run_id?: number; start_at?: string; end_at?: string },
+  ) => blueRequest<BlueValidationDetail>(`/assets/${id}/validations`, json("POST", body)),
   caseAssets: (caseID: number) => blueRequest<BlueCaseAsset[]>(`/cases/${caseID}/assets`),
   linkCaseAsset: (caseID: number, assetID: number) =>
     blueRequest<BlueAsset>(`/cases/${caseID}/assets`, json("POST", { asset_id: assetID })),

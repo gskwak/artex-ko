@@ -63,6 +63,9 @@ func (p *captureProvider) Complete(_ context.Context, request llm.CompletionRequ
 func TestGenerateIsToolFreeAndBoundsTelemetry(t *testing.T) {
 	in := sampleInput()
 	in.Events[0].Raw = json.RawMessage(`{"payload":"` + strings.Repeat("untrusted", 1000) + `"}`)
+	for i := 0; i < 120; i++ {
+		in.MissedSteps = append(in.MissedSteps, MissedStep{ValidationRunID: 3, RedTaskID: 4, RedIntentID: int64(i + 1), Title: strings.Repeat("gap", 500)})
+	}
 	provider := &captureProvider{}
 	if _, err := Generate(t.Context(), provider, in, 9000); err != nil {
 		t.Fatal(err)
@@ -70,7 +73,7 @@ func TestGenerateIsToolFreeAndBoundsTelemetry(t *testing.T) {
 	if len(provider.request.Tools) != 0 || provider.request.MaxTokens != 4096 || len(provider.request.System) != 1 {
 		t.Fatalf("unsafe or unbounded request: %+v", provider.request)
 	}
-	if user := provider.request.Messages[0].Content[0].Text; strings.Contains(user, strings.Repeat("untrusted", 300)) || !strings.Contains(user, "[truncated]") {
+	if user := provider.request.Messages[0].Content[0].Text; strings.Contains(user, strings.Repeat("untrusted", 300)) || !strings.Contains(user, "[truncated]") || strings.Count(user, `"red_intent_id"`) > 100 {
 		t.Fatal("untrusted telemetry was not bounded")
 	}
 }

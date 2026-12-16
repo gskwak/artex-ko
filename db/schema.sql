@@ -1653,6 +1653,45 @@ CREATE TABLE IF NOT EXISTS blue_suggestions (
 CREATE INDEX IF NOT EXISTS idx_blue_suggestions_asset
     ON blue_suggestions(asset_id, created_at DESC, id DESC);
 
+-- CTEM validation snapshots keep Red Team execution graphs immutable while
+-- recording which terminal attack intents overlapped Blue Team alerts.
+CREATE TABLE IF NOT EXISTS blue_validation_runs (
+    id              BIGSERIAL PRIMARY KEY,
+    asset_id        BIGINT NOT NULL REFERENCES blue_assets(id) ON DELETE RESTRICT,
+    red_task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+    baseline_run_id BIGINT REFERENCES blue_validation_runs(id) ON DELETE SET NULL,
+    start_at        TIMESTAMPTZ NOT NULL,
+    end_at          TIMESTAMPTZ NOT NULL,
+    total_steps     INTEGER NOT NULL DEFAULT 0 CHECK (total_steps >= 0),
+    detected_steps  INTEGER NOT NULL DEFAULT 0 CHECK (detected_steps >= 0 AND detected_steps <= total_steps),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (end_at > start_at),
+    CHECK (baseline_run_id IS NULL OR baseline_run_id <> id)
+);
+CREATE INDEX IF NOT EXISTS idx_blue_validation_runs_asset
+    ON blue_validation_runs(asset_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_blue_validation_runs_task
+    ON blue_validation_runs(red_task_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS blue_validation_steps (
+    id            BIGSERIAL PRIMARY KEY,
+    run_id        BIGINT NOT NULL REFERENCES blue_validation_runs(id) ON DELETE CASCADE,
+    red_intent_id BIGINT NOT NULL,
+    title         TEXT NOT NULL CHECK (btrim(title) <> '' AND length(title) <= 1000),
+    start_at      TIMESTAMPTZ NOT NULL,
+    end_at        TIMESTAMPTZ NOT NULL,
+    detected      BOOLEAN NOT NULL DEFAULT false,
+    alert_ids     JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(alert_ids)='array'),
+    event_ids     JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(event_ids)='array'),
+    UNIQUE(run_id, red_intent_id),
+    CHECK (end_at >= start_at)
+);
+CREATE INDEX IF NOT EXISTS idx_blue_validation_steps_run
+    ON blue_validation_steps(run_id, detected, red_intent_id);
+
+ALTER TABLE blue_suggestions ADD COLUMN IF NOT EXISTS validation_run_id BIGINT
+    REFERENCES blue_validation_runs(id) ON DELETE SET NULL;
+
 CREATE TABLE IF NOT EXISTS blue_alerts (
     id         BIGSERIAL PRIMARY KEY,
     rule_id    BIGINT NOT NULL REFERENCES blue_rules(id) ON DELETE CASCADE,

@@ -16,7 +16,11 @@ func TestBluePcapRequestIsAssetScopedAndSingleUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM blue_assets WHERE id=$1`, asset.ID)
+	defer func() {
+		_, _ = d.Exec(`DELETE FROM blue_pcap_files WHERE asset_id=$1`, asset.ID)
+		_, _ = d.Exec(`DELETE FROM blue_pcap_requests WHERE asset_id=$1`, asset.ID)
+		_, _ = d.Exec(`DELETE FROM blue_assets WHERE id=$1`, asset.ID)
+	}()
 	caseItem, err := d.CreateBlueCase(ctx, BlueCase{Title: "pcap " + uuid.NewString()})
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +32,7 @@ func TestBluePcapRequestIsAssetScopedAndSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	file, err := d.FulfillBluePcapRequest(ctx, request.ID, asset.ID, start, start.Add(20*time.Second), 24,
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "fixture/test.pcap")
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "fixture/"+asset.Identifier+".pcap")
 	if err != nil {
 		t.Fatal(err)
 	}

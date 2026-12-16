@@ -11,6 +11,7 @@ import (
 type BlueSuggestion struct {
 	ID                 int64           `json:"id"`
 	AssetID            int64           `json:"asset_id"`
+	ValidationRunID    *int64          `json:"validation_run_id,omitempty"`
 	Kind               string          `json:"kind"`
 	Status             string          `json:"status"`
 	Draft              json.RawMessage `json:"draft"`
@@ -22,16 +23,19 @@ type BlueSuggestion struct {
 	DecidedAt          *time.Time      `json:"decided_at,omitempty"`
 }
 
-const blueSuggestionColumns = `id,asset_id,kind,status,draft,test_result,rule_id,collection_config_id,decision_note,created_at,decided_at`
+const blueSuggestionColumns = `id,asset_id,validation_run_id,kind,status,draft,test_result,rule_id,collection_config_id,decision_note,created_at,decided_at`
 
 func scanBlueSuggestion(row blueRow) (*BlueSuggestion, error) {
 	suggestion := &BlueSuggestion{}
-	var ruleID, configID sql.NullInt64
+	var validationRunID, ruleID, configID sql.NullInt64
 	var decidedAt sql.NullTime
-	if err := row.Scan(&suggestion.ID, &suggestion.AssetID, &suggestion.Kind, &suggestion.Status,
+	if err := row.Scan(&suggestion.ID, &suggestion.AssetID, &validationRunID, &suggestion.Kind, &suggestion.Status,
 		&suggestion.Draft, &suggestion.TestResult, &ruleID, &configID, &suggestion.DecisionNote,
 		&suggestion.CreatedAt, &decidedAt); err != nil {
 		return nil, err
+	}
+	if validationRunID.Valid {
+		suggestion.ValidationRunID = &validationRunID.Int64
 	}
 	if ruleID.Valid {
 		suggestion.RuleID = &ruleID.Int64
@@ -55,9 +59,9 @@ func (d *DB) CreateBlueSuggestion(ctx context.Context, suggestion BlueSuggestion
 		return nil, err
 	}
 	return scanBlueSuggestion(d.QueryRowContext(ctx, `INSERT INTO blue_suggestions
-		(asset_id,kind,status,draft,test_result,rule_id)
-		VALUES ($1,$2,'pending',$3::jsonb,$4::jsonb,$5) RETURNING `+blueSuggestionColumns,
-		suggestion.AssetID, suggestion.Kind, draft, testResult, suggestion.RuleID))
+		(asset_id,validation_run_id,kind,status,draft,test_result,rule_id)
+		VALUES ($1,$2,$3,'pending',$4::jsonb,$5::jsonb,$6) RETURNING `+blueSuggestionColumns,
+		suggestion.AssetID, suggestion.ValidationRunID, suggestion.Kind, draft, testResult, suggestion.RuleID))
 }
 
 func (d *DB) GetBlueSuggestion(ctx context.Context, id int64) (*BlueSuggestion, error) {

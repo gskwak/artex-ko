@@ -124,7 +124,9 @@ func runCollector(args []string) error {
 	}
 	runner := &collector.Runner{StatePath: *statePath, State: state, Client: client, Logger: log.Default()}
 	if *once {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		// A configured capture may itself use the full 30-second bound; leave
+		// enough time for config fetch, ring extraction, and bounded upload.
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		return runner.RunOnce(ctx)
 	}

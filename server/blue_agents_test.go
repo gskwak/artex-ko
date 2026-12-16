@@ -14,12 +14,16 @@ import (
 )
 
 func TestBlueAgentCredentialBoundary(t *testing.T) {
+	if !isBlueAgentPublicRoute("/api/blue/agent/pcap") || isBlueAgentPublicRoute("/api/blue/agent/future-route") {
+		t.Fatal("collector public-route allowlist is incomplete or too broad")
+	}
 	s := &Server{m: &Manager{}, jwtKey: []byte(strings.Repeat("c", 32))}
 	h := s.Handler()
 	blueAPIRequest(t, h, "", http.MethodPost, "/api/blue/agent/heartbeat", map[string]any{}, http.StatusUnauthorized, nil)
 	blueAPIRequest(t, h, "", http.MethodGet, "/api/blue/agent/config", nil, http.StatusUnauthorized, nil)
 	blueAPIRequest(t, h, "", http.MethodPost, "/api/blue/agent/logs", map[string]any{}, http.StatusUnauthorized, nil)
 	blueAPIRequest(t, h, "", http.MethodPost, "/api/blue/agent/traffic", map[string]any{}, http.StatusUnauthorized, nil)
+	blueAPIRequest(t, h, "", http.MethodPost, "/api/blue/agent/pcap", map[string]any{}, http.StatusUnauthorized, nil)
 	blueAPIRequest(t, h, "", http.MethodPost, "/api/blue/agent/enroll", map[string]any{}, http.StatusBadRequest, nil)
 	blueAPIRequest(t, h, "", http.MethodGet, "/api/blue/agent/future-route", nil, http.StatusUnauthorized, nil)
 	// A collector-shaped secret must not bypass JWT on administrator routes.
