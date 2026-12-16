@@ -249,6 +249,10 @@ func validateBlueCollectionSpec(kind string, raw json.RawMessage) error {
 			PayloadConsent bool     `json:"payload_consent"`
 			RingMinutes    int      `json:"ring_minutes"`
 			RingMB         int      `json:"ring_mb"`
+			CaptureSeconds int      `json:"capture_seconds"`
+			MaxPackets     int      `json:"max_packets"`
+			MaxEvents      int      `json:"max_events"`
+			SnapshotLength int      `json:"snapshot_length"`
 		}
 		if err := json.Unmarshal(raw, &spec); err != nil {
 			return err
@@ -272,6 +276,12 @@ func validateBlueCollectionSpec(kind string, raw json.RawMessage) error {
 		}
 		if spec.RingMinutes < 0 || spec.RingMinutes > 1440 || spec.RingMB < 0 || spec.RingMB > 10240 {
 			return errors.New("packet ring limits are out of range")
+		}
+		if (spec.CaptureSeconds != 0 && spec.CaptureSeconds < 1) || spec.CaptureSeconds > 30 ||
+			(spec.MaxPackets != 0 && spec.MaxPackets < 1) || spec.MaxPackets > 10000 ||
+			(spec.MaxEvents != 0 && spec.MaxEvents < 1) || spec.MaxEvents > maxBlueImportItems ||
+			(spec.SnapshotLength != 0 && spec.SnapshotLength < 256) || spec.SnapshotLength > 65535 {
+			return errors.New("packet capture limits are out of range")
 		}
 	}
 	return nil

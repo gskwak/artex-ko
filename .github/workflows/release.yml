@@ -79,13 +79,13 @@ jobs:
   # 자산 수집기는 서버와 별도의 최소 권한 바이너리로 배포한다. 초기 지원
   # 플랫폼은 명세대로 Linux amd64/arm64와 Windows amd64다.
   collector-binaries:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         include:
-          - { goos: linux, goarch: amd64, ext: "" }
-          - { goos: linux, goarch: arm64, ext: "" }
-          - { goos: windows, goarch: amd64, ext: ".exe" }
+          - { goos: linux, goarch: amd64, ext: "", cgo: "1", runner: ubuntu-latest }
+          - { goos: linux, goarch: arm64, ext: "", cgo: "1", runner: ubuntu-24.04-arm }
+          - { goos: windows, goarch: amd64, ext: ".exe", cgo: "0", runner: ubuntu-latest }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -96,10 +96,14 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
+          CGO_ENABLED: ${{ matrix.cgo }}
         run: |
+          if [ "${GOOS}" = "linux" ]; then
+            sudo apt-get update
+            sudo apt-get install -y libpcap-dev
+          fi
           mkdir -p "dist/artex-collector-${GOOS}-${GOARCH}"
-          go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" \
+          go build -tags pcap -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" \
             -o "dist/artex-collector-${GOOS}-${GOARCH}/artex-collector${{ matrix.ext }}" \
             ./cmd/artex-collector
           cp docs/blue-team-guide.md "dist/artex-collector-${GOOS}-${GOARCH}/"

@@ -138,6 +138,49 @@ func TestRunnerDoesNotAdvanceOffsetUntilUploadSucceeds(t *testing.T) {
 	}
 }
 
+func TestRunnerContinuesLogsWhenPacketConfigIsUnsupported(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "events.log")
+	if err := os.WriteFile(logPath, []byte("kept running\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logSpec, _ := json.Marshal(map[string]any{
+		"inputs": []any{map[string]any{"type": "file", "path": logPath, "format": "plain", "source": "test"}},
+	})
+	var logCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/blue/agent/heartbeat":
+			_, _ = w.Write([]byte(`{"config_versions":{"log":1,"packet":1}}`))
+		case "/api/blue/agent/config":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"asset_id": 9,
+				"configs": []any{
+					map[string]any{"kind": "packet", "version": 1, "spec": map[string]any{"interfaces": []string{"eth0"}, "mode": "pcap_ring"}},
+					map[string]any{"kind": "log", "version": 1, "spec": json.RawMessage(logSpec)},
+				},
+			})
+		case "/api/blue/agent/logs":
+			logCalls.Add(1)
+			w.WriteHeader(http.StatusCreated)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	state := NewState(server.URL, "credential", 9, "test")
+	client, err := NewClient(server.URL, state.Credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &Runner{StatePath: filepath.Join(t.TempDir(), "state.json"), State: state, Client: client}
+	if err := runner.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if logCalls.Load() != 1 {
+		t.Fatalf("log uploads = %d", logCalls.Load())
+	}
+}
+
 func TestNewClientRejectsEmbeddedCredentials(t *testing.T) {
 	if _, err := NewClient("https://user:pass@example.com", "secret"); err == nil {
 		t.Fatal("embedded URL credentials were accepted")

@@ -27,6 +27,11 @@ jobs:
           cache: true
       - name: go build
         run: go build ./...
+      - name: Build live-capture collector
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpcap-dev
+          CGO_ENABLED=1 go build -tags pcap ./cmd/artex-collector
       - name: go vet
         run: go vet ./...
       - name: go test (DB 없음 — 통합 테스트는 스킵)

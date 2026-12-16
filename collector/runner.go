@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -46,8 +47,47 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	if config.AssetID != r.State.AssetID {
 		return fmt.Errorf("server returned config for asset %d, expected %d", config.AssetID, r.State.AssetID)
 	}
+	if len(r.State.PendingTraffic) != 0 {
+		if err := r.Client.SendTraffic(ctx, r.State.PendingTraffic); err != nil {
+			return fmt.Errorf("retry %d traffic events: %w", len(r.State.PendingTraffic), err)
+		}
+		r.State.PendingTraffic = nil
+		if err := SaveState(r.StatePath, r.State); err != nil {
+			return fmt.Errorf("save cleared traffic buffer: %w", err)
+		}
+	}
 	for _, item := range config.Configs {
 		r.State.ConfigVersions[item.Kind] = item.Version
+		if item.Kind == "packet" {
+			spec, err := ParsePacketSpec(item.Spec)
+			if err != nil {
+				r.logf("packet config version %d is not usable: %v", item.Version, err)
+				continue
+			}
+			events, err := CaptureTraffic(ctx, spec)
+			if errors.Is(err, ErrPacketCaptureUnavailable) {
+				r.logf("packet collection unavailable: %v", err)
+				continue
+			}
+			if err != nil {
+				r.logf("packet collection failed; continuing other inputs: %v", err)
+				continue
+			}
+			if len(events) != 0 {
+				r.State.PendingTraffic = events
+				if err := SaveState(r.StatePath, r.State); err != nil {
+					return fmt.Errorf("buffer %d traffic events: %w", len(events), err)
+				}
+				if err := r.Client.SendTraffic(ctx, events); err != nil {
+					return fmt.Errorf("send %d traffic events: %w", len(events), err)
+				}
+				r.State.PendingTraffic = nil
+				if err := SaveState(r.StatePath, r.State); err != nil {
+					return fmt.Errorf("save cleared traffic buffer: %w", err)
+				}
+			}
+			continue
+		}
 		if item.Kind != "log" {
 			continue
 		}

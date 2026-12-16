@@ -21,6 +21,7 @@ type State struct {
 	Version        string           `json:"version"`
 	ConfigVersions map[string]int64 `json:"config_versions,omitempty"`
 	Offsets        map[string]int64 `json:"offsets,omitempty"`
+	PendingTraffic []Event          `json:"pending_traffic,omitempty"`
 }
 
 func DefaultStatePath() string {
@@ -57,6 +58,9 @@ func LoadState(path string) (*State, error) {
 	}
 	if state.Offsets == nil {
 		state.Offsets = map[string]int64{}
+	}
+	if len(state.PendingTraffic) > 500 {
+		return nil, errors.New("collector state contains more than 500 pending traffic events")
 	}
 	return &state, nil
 }

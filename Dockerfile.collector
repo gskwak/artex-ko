@@ -1,16 +1,26 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.26 AS build
+FROM golang:1.26-bookworm AS build
 WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends libpcap-dev gcc \
+    && rm -rf /var/lib/apt/lists/*
 COPY go.mod ./
+COPY go.sum ./
 COPY collector/ ./collector/
 COPY cmd/artex-collector/ ./cmd/artex-collector/
 ARG TARGETOS=linux
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -trimpath -ldflags="-s -w" -o /out/artex-collector ./cmd/artex-collector
+RUN CGO_ENABLED=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -tags pcap -trimpath -ldflags="-s -w" -o /out/artex-collector ./cmd/artex-collector
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libpcap0.8 \
+    && groupadd --gid 65532 collector \
+    && useradd --uid 65532 --gid 65532 --no-create-home --shell /usr/sbin/nologin collector \
+    && mkdir -p /var/lib/artex-collector \
+    && chown 65532:65532 /var/lib/artex-collector \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/artex-collector /usr/local/bin/artex-collector
+USER 65532:65532
 VOLUME ["/var/lib/artex-collector"]
 ENTRYPOINT ["/usr/local/bin/artex-collector"]
 CMD ["run", "--state", "/var/lib/artex-collector/state.json"]

@@ -80,7 +80,17 @@ const defaults: Record<Kind, Record<string, unknown>> = {
     ],
     batch_size: 100,
   },
-  packet: { interfaces: [], bpf: "tcp or udp", mode: "metadata", payload: false },
+  packet: {
+    interfaces: [],
+    bpf: "tcp or udp",
+    mode: "metadata",
+    payload: false,
+    capture_seconds: 5,
+    max_packets: 2000,
+    max_events: 500,
+    snapshot_length: 2048,
+    promiscuous: true,
+  },
 };
 
 function pretty(value: Record<string, unknown>): string {
