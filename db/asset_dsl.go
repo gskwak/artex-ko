@@ -85,6 +85,10 @@ type tok struct {
 }
 
 func tokenize(s string) ([]tok, error) {
+	return tokenizeWithFields(s, isKnownField, false)
+}
+
+func tokenizeWithFields(s string, known func(string) bool, strict bool) ([]tok, error) {
 	var tokens []tok
 	i := 0
 	for i < len(s) {
@@ -102,12 +106,15 @@ func tokenize(s string) ([]tok, error) {
 			tokens = append(tokens, tok{kind: tkRP})
 			i++
 		default:
-			if expr, end, ok := tryParseFieldExpr(s, i); ok {
+			if expr, end, ok := tryParseFieldExprWithFields(s, i, known); ok {
 				tokens = append(tokens, tok{kind: tkField, expr: &expr})
 				i = end
 				continue
 			}
 			word, end := readToken(s, i)
+			if strict && looksLikeUnknownFieldExpression(word) {
+				return nil, fmt.Errorf("unknown asset search field")
+			}
 			if word == "" {
 				i++
 				continue
@@ -126,6 +133,15 @@ func tokenize(s string) ([]tok, error) {
 	}
 	tokens = append(tokens, tok{kind: tkEOF})
 	return tokens, nil
+}
+
+func looksLikeUnknownFieldExpression(word string) bool {
+	for i := 1; i < len(word); i++ {
+		if !isIdentChar(word[i]) {
+			return (word[i] == '=' || word[i] == '!' || word[i] == '>' || word[i] == '<') && isIdentStart(word[0])
+		}
+	}
+	return false
 }
 
 // ── parser ───────────────────────────────────────────────────────────────────
@@ -231,10 +247,14 @@ func (p *dslParser) parseAtom() (*astNode, error) {
 // Operators: AND OR (case-insensitive), parentheses for grouping.
 // AND binds tighter than OR.
 func ParseDSL(s string) (*astNode, error) {
+	return parseDSLWithFields(s, isKnownField, false)
+}
+
+func parseDSLWithFields(s string, known func(string) bool, strict bool) (*astNode, error) {
 	if strings.TrimSpace(s) == "" {
 		return nil, nil
 	}
-	tokens, err := tokenize(s)
+	tokens, err := tokenizeWithFields(s, known, strict)
 	if err != nil {
 		return nil, err
 	}
@@ -401,6 +421,10 @@ func buildDSLWhereBase(node *astNode, base int) (string, []any, error) {
 
 // tryParseFieldExpr tries to parse "field op value" at pos.
 func tryParseFieldExpr(s string, pos int) (Expr, int, bool) {
+	return tryParseFieldExprWithFields(s, pos, isKnownField)
+}
+
+func tryParseFieldExprWithFields(s string, pos int, known func(string) bool) (Expr, int, bool) {
 	i := pos
 	if i >= len(s) || !isIdentStart(s[i]) {
 		return Expr{}, pos, false
@@ -409,7 +433,7 @@ func tryParseFieldExpr(s string, pos int) (Expr, int, bool) {
 		i++
 	}
 	field := strings.ToLower(s[pos:i])
-	if !isKnownField(field) {
+	if !known(field) {
 		return Expr{}, pos, false
 	}
 	if i >= len(s) {

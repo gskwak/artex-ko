@@ -16,6 +16,12 @@ import (
 // Blue assets are a defensive inventory. They never confer access to, or
 // inherit the scope of, a red-team asset.
 func (s *Server) registerBlueAssetRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/blue/companies", s.blueListCompanies)
+	mux.HandleFunc("POST /api/blue/companies", s.blueCreateCompany)
+	mux.HandleFunc("PUT /api/blue/companies/{id}/scope", s.blueReplaceCompanyScope)
+	mux.HandleFunc("POST /api/blue/companies/{id}/scope", s.blueAppendCompanyScope)
+	mux.HandleFunc("DELETE /api/blue/companies/{id}", s.blueDeleteCompany)
+	mux.HandleFunc("GET /api/blue/assets/counts", s.blueAssetCounts)
 	mux.HandleFunc("GET /api/blue/assets", s.blueListAssets)
 	mux.HandleFunc("POST /api/blue/assets", s.blueCreateAsset)
 	mux.HandleFunc("GET /api/blue/assets/{id}", s.blueGetAsset)
@@ -66,12 +72,28 @@ func (s *Server) blueListAssets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	dsl := strings.TrimSpace(r.URL.Query().Get("dsl"))
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
-	if len(query) > 200 || (status != "" && !validBlueAssetStatus(status)) {
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	companyID, companyOK := blueQueryID(w, r, "company_id")
+	if !companyOK {
+		return
+	}
+	if len(query) > 200 || len(dsl) > 500 || (status != "" && !validBlueAssetStatus(status)) || (kind != "" && !validBlueAssetKind(kind)) {
 		writeErr(w, http.StatusBadRequest, "invalid asset search or status")
 		return
 	}
-	items, err := pg.ListBlueAssets(r.Context(), query, status, limit, offset)
+	var items []db.BlueAsset
+	var err error
+	if dsl != "" {
+		if validationErr := db.ValidateBlueAssetDSL(dsl); validationErr != nil {
+			writeErr(w, http.StatusBadRequest, validationErr.Error())
+			return
+		}
+		items, err = pg.ListBlueAssetsDSL(r.Context(), dsl, status, kind, companyID, limit, offset)
+	} else {
+		items, err = pg.ListBlueAssetsFiltered(r.Context(), query, status, kind, companyID, limit, offset)
+	}
 	if err != nil {
 		blueInternal(w, err)
 		return
@@ -89,6 +111,7 @@ func (s *Server) blueCreateAsset(w http.ResponseWriter, r *http.Request) {
 		Identifier string `json:"identifier"`
 		Label      string `json:"label"`
 		Notes      string `json:"notes"`
+		CompanyID  *int64 `json:"company_id"`
 	}
 	if !decodeBlueJSON(w, r, &req) {
 		return
@@ -97,16 +120,20 @@ func (s *Server) blueCreateAsset(w http.ResponseWriter, r *http.Request) {
 	req.Identifier = strings.TrimSpace(req.Identifier)
 	req.Label = strings.TrimSpace(req.Label)
 	if !validBlueAssetKind(req.Kind) || req.Identifier == "" || len(req.Identifier) > 500 ||
-		req.Label == "" || len(req.Label) > 200 || len(req.Notes) > 10000 {
+		req.Label == "" || len(req.Label) > 200 || len(req.Notes) > 10000 || (req.CompanyID != nil && *req.CompanyID <= 0) {
 		writeErr(w, http.StatusBadRequest, "invalid asset kind, identifier, label or notes")
 		return
 	}
 	item, err := pg.CreateBlueAsset(r.Context(), db.BlueAsset{
 		Kind: req.Kind, Identifier: req.Identifier, Label: req.Label,
-		Status: "active", Notes: req.Notes,
+		Status: "active", Notes: req.Notes, CompanyID: req.CompanyID,
 	})
 	if blueAssetUnique(err) {
 		writeErr(w, http.StatusConflict, "blue-team asset already exists")
+		return
+	}
+	if errors.Is(err, db.ErrBlueCompanyNotFound) {
+		writeErr(w, http.StatusBadRequest, "blue-team company not found")
 		return
 	}
 	if err != nil {
@@ -179,9 +206,21 @@ func (s *Server) bluePatchAsset(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "asset notes are too long")
 		return
 	}
+	if patch.CompanyID != nil && *patch.CompanyID <= 0 {
+		writeErr(w, http.StatusBadRequest, "invalid blue-team company ID")
+		return
+	}
+	if patch.CompanyID != nil && patch.UnassignCompany {
+		writeErr(w, http.StatusBadRequest, "conflicting company change")
+		return
+	}
 	item, err := pg.PatchBlueAsset(r.Context(), id, patch)
 	if blueAssetUnique(err) {
 		writeErr(w, http.StatusConflict, "blue-team asset already exists")
+		return
+	}
+	if errors.Is(err, db.ErrBlueCompanyNotFound) {
+		writeErr(w, http.StatusBadRequest, "blue-team company not found")
 		return
 	}
 	if err != nil {

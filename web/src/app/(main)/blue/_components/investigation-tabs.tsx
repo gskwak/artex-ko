@@ -7,12 +7,11 @@ import { useTranslations } from "next-intl";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-type InvestigationSection = "cases" | "events" | "traffic" | "detection" | "actions";
+type InvestigationSection = "cases" | "events" | "detection" | "actions";
 
 const sections = [
   { id: "cases", label: "blueCases", href: "/blue/cases" },
   { id: "events", label: "blueEvents", href: "/blue/events" },
-  { id: "traffic", label: "blueTraffic", href: "/blue/traffic" },
   { id: "detection", label: "blueDetection", href: "/blue/detection" },
   { id: "actions", label: "blueActions", href: "/blue/actions" },
 ] as const;

@@ -101,6 +101,32 @@ func (s *Server) blueListCasePcaps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 
+func (s *Server) blueListPcaps(w http.ResponseWriter, r *http.Request) {
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	limit, offset, ok := blueLimitOffset(w, r)
+	if !ok {
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(query) > 200 {
+		writeErr(w, http.StatusBadRequest, "packet search is too long")
+		return
+	}
+	assetID, ok := blueQueryID(w, r, "asset_id")
+	if !ok {
+		return
+	}
+	items, total, err := pg.PageBluePcapFiles(r.Context(), query, assetID, limit, offset)
+	if err != nil {
+		blueInternal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
 func (s *Server) blueAgentPcap(w http.ResponseWriter, r *http.Request) {
 	pg, agent, ok := s.authenticateBlueAgent(w, r)
 	if !ok {

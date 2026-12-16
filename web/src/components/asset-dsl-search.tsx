@@ -54,6 +54,16 @@ const DSL_FIELDS: { name: string; descKey: string; ops: { op: string; descKey: s
   { name: "task_id", descKey: "field.task_id", ops: EQ_OPS },
 ];
 
+const BLUE_DSL_FIELDS = [
+  { name: "kind", descKey: "kind", ops: STR_OPS },
+  { name: "identifier", descKey: "identifier", ops: STR_OPS },
+  { name: "label", descKey: "label", ops: STR_OPS },
+  { name: "notes", descKey: "notes", ops: STR_OPS },
+  { name: "status", descKey: "status", ops: STR_OPS },
+  { name: "company", descKey: "company", ops: STR_OPS },
+  { name: "company_id", descKey: "company_id", ops: EQ_OPS },
+];
+
 const LOGIC_OPS = [
   { label: "AND", descKey: "logic.and" },
   { label: "OR", descKey: "logic.or" },
@@ -68,7 +78,7 @@ interface DslSuggestion {
   insertText: string;
 }
 
-function getDslSuggestions(text: string, cursor: number): DslSuggestion[] {
+function getDslSuggestions(text: string, cursor: number, fields = DSL_FIELDS): DslSuggestion[] {
   const before = text.slice(0, cursor);
   // Current token: non-whitespace, non-paren run ending at cursor
   const tokenMatch = before.match(/([^\s()]*$)/);
@@ -79,7 +89,7 @@ function getDslSuggestions(text: string, cursor: number): DslSuggestion[] {
   if (/^[a-z_]+(==|!=|>=|<=|=|>|<)/.test(currentToken)) return [];
 
   // Complete known field name → suggest operators for that field
-  const exactField = DSL_FIELDS.find((f) => f.name === currentToken.toLowerCase());
+  const exactField = fields.find((f) => f.name === currentToken.toLowerCase());
   if (exactField) {
     return exactField.ops.map(({ op, descKey }) => ({
       kind: "operator",
@@ -121,14 +131,16 @@ function getDslSuggestions(text: string, cursor: number): DslSuggestion[] {
 
   // Default: suggest fields filtered by prefix
   const prefix = currentToken.toLowerCase();
-  return DSL_FIELDS.filter((f) => f.name.startsWith(prefix)).map((f) => ({
-    kind: "field",
-    label: f.name,
-    descKey: f.descKey,
-    replaceStart: tokenStart,
-    replaceEnd: cursor,
-    insertText: f.name,
-  }));
+  return fields
+    .filter((f) => f.name.startsWith(prefix))
+    .map((f) => ({
+      kind: "field",
+      label: f.name,
+      descKey: f.descKey,
+      replaceStart: tokenStart,
+      replaceEnd: cursor,
+      insertText: f.name,
+    }));
 }
 
 function applyDslSuggestion(text: string, s: DslSuggestion): { text: string; cursor: number } {
@@ -151,12 +163,18 @@ export function AssetDslSearch({
   loading,
   error,
   count,
+  mode = "red",
+  placeholder,
+  fieldDescriptions,
 }: {
   query: string;
   onChange: (v: string) => void;
   loading: boolean;
   error: string;
   count?: number;
+  mode?: "red" | "blue";
+  placeholder?: string;
+  fieldDescriptions?: Record<string, string>;
 }) {
   const t = useTranslations("assetSearch");
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -164,12 +182,15 @@ export function AssetDslSearch({
   const [selIdx, setSelIdx] = React.useState(0);
   const [open, setOpen] = React.useState(false);
 
-  const refresh = React.useCallback((val: string, pos: number) => {
-    const suggs = getDslSuggestions(val, pos);
-    setSuggestions(suggs);
-    setSelIdx(0);
-    setOpen(suggs.length > 0);
-  }, []);
+  const refresh = React.useCallback(
+    (val: string, pos: number) => {
+      const suggs = getDslSuggestions(val, pos, mode === "blue" ? BLUE_DSL_FIELDS : DSL_FIELDS);
+      setSuggestions(suggs);
+      setSelIdx(0);
+      setOpen(suggs.length > 0);
+    },
+    [mode],
+  );
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
@@ -224,7 +245,7 @@ export function AssetDslSearch({
         <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           ref={inputRef}
-          placeholder={t("placeholder")}
+          placeholder={placeholder ?? t("placeholder")}
           value={query}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
@@ -250,7 +271,7 @@ export function AssetDslSearch({
                 }}
               >
                 <span className={cn("shrink-0 font-mono text-xs font-semibold", KIND_STYLE[s.kind])}>{s.label}</span>
-                <span className="text-xs text-muted-foreground">{t(s.descKey)}</span>
+                <span className="text-xs text-muted-foreground">{fieldDescriptions?.[s.descKey] ?? t(s.descKey)}</span>
               </button>
             ))}
           </div>

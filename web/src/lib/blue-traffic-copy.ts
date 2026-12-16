@@ -4,8 +4,8 @@ import { useActiveLocale } from "@/i18n/locale-store";
 
 const en = {
   title: "Traffic",
-  subtitle: "Inspect imported network events and connect suspicious activity to investigations.",
-  trafficHint: "Import normalized records with a time, message, and network fields in Events to see them here.",
+  subtitle: "Review defensive network logs, collector packet metadata, and saved PCAP captures.",
+  trafficHint: "This list includes imported network logs and collector flow, DNS, HTTP, and TLS packet metadata. Import more records in Events.",
   search: "Search traffic, addresses, domains, or messages",
   source: "Source",
   sourceSearch: "Source contains…",
@@ -37,14 +37,27 @@ const en = {
   next: "Next",
   pageOf: "Page",
   unknown: "Unknown",
+  networkLogs: "Network logs",
+  packetCaptures: "Packet captures",
+  packetHint:
+    "Packet capture files uploaded by enrolled Blue Team collectors are listed here. Download a file to inspect its packets.",
+  packetEmpty: "No packet captures match this view.",
+  packetLoadFailed: "Could not load packet captures.",
+  asset: "Asset",
+  captureTime: "Captured",
+  interval: "Capture interval",
+  size: "Size",
+  sha256: "SHA-256",
+  download: "Download PCAP",
+  pageSize: "Rows per page",
 };
 
 type Copy = Record<keyof typeof en, string>;
 
 const ko: Copy = {
   title: "트래픽",
-  subtitle: "가져온 네트워크 이벤트를 살펴보고 의심스러운 통신을 조사에 연결합니다.",
-  trafficHint: "[이벤트]에서 시간·메시지·네트워크 필드를 포함한 정규화된 기록을 가져오면 여기에 표시됩니다.",
+  subtitle: "방어 네트워크 로그, 수집기 패킷 메타데이터, 저장된 PCAP을 확인합니다.",
+  trafficHint: "가져온 네트워크 로그와 수집기의 flow·DNS·HTTP·TLS 패킷 메타데이터를 표시합니다. [이벤트]에서 기록을 더 가져올 수 있습니다.",
   search: "트래픽, 주소, 도메인 또는 메시지 검색",
   source: "출처",
   sourceSearch: "출처에 포함된 문자열",
@@ -76,12 +89,24 @@ const ko: Copy = {
   next: "다음",
   pageOf: "페이지",
   unknown: "알 수 없음",
+  networkLogs: "네트워크 로그",
+  packetCaptures: "패킷 캡처",
+  packetHint: "블루팀 수집기가 업로드한 패킷 캡처 파일입니다. 패킷 내용은 파일을 다운로드해 확인할 수 있습니다.",
+  packetEmpty: "이 보기에 해당하는 패킷 캡처가 없습니다.",
+  packetLoadFailed: "패킷 캡처를 불러오지 못했습니다.",
+  asset: "자산",
+  captureTime: "수집 시각",
+  interval: "수집 구간",
+  size: "크기",
+  sha256: "SHA-256",
+  download: "PCAP 다운로드",
+  pageSize: "페이지 크기",
 };
 
 const zh: Copy = {
   title: "流量",
-  subtitle: "查看导入的网络事件，并将可疑通信关联到调查。",
-  trafficHint: "在“事件”中导入包含时间、消息和网络字段的规范化记录后，便会显示在这里。",
+  subtitle: "查看防御网络日志、采集器数据包元数据和已保存的 PCAP。",
+  trafficHint: "这里显示导入的网络日志及采集器的流、DNS、HTTP 和 TLS 数据包元数据。可在“事件”中导入更多记录。",
   search: "搜索流量、地址、域名或消息",
   source: "来源",
   sourceSearch: "来源包含…",
@@ -113,12 +138,24 @@ const zh: Copy = {
   next: "下一页",
   pageOf: "页",
   unknown: "未知",
+  networkLogs: "网络日志",
+  packetCaptures: "数据包捕获",
+  packetHint: "这里列出蓝队采集器上传的数据包捕获文件。下载文件后可查看数据包内容。",
+  packetEmpty: "没有匹配的数据包捕获文件。",
+  packetLoadFailed: "无法加载数据包捕获文件。",
+  asset: "资产",
+  captureTime: "采集时间",
+  interval: "采集区间",
+  size: "大小",
+  sha256: "SHA-256",
+  download: "下载 PCAP",
+  pageSize: "每页行数",
 };
 
 const es: Copy = {
   title: "Tráfico",
-  subtitle: "Examina eventos de red importados y vincula comunicaciones sospechosas con investigaciones.",
-  trafficHint: "Importa en Eventos registros normalizados con hora, mensaje y campos de red para verlos aquí.",
+  subtitle: "Examina registros de red defensivos, metadatos de paquetes y capturas PCAP guardadas.",
+  trafficHint: "Aquí aparecen registros de red importados y metadatos de flujo, DNS, HTTP y TLS del recolector. Importa más registros en Eventos.",
   search: "Buscar tráfico, direcciones, dominios o mensajes",
   source: "Origen",
   sourceSearch: "El origen contiene…",
@@ -150,6 +187,19 @@ const es: Copy = {
   next: "Siguiente",
   pageOf: "Página",
   unknown: "Desconocido",
+  networkLogs: "Registros de red",
+  packetCaptures: "Capturas de paquetes",
+  packetHint:
+    "Aquí aparecen las capturas subidas por los recolectores del equipo azul. Descarga un archivo para inspeccionar sus paquetes.",
+  packetEmpty: "No hay capturas de paquetes que coincidan con esta vista.",
+  packetLoadFailed: "No se pudieron cargar las capturas de paquetes.",
+  asset: "Activo",
+  captureTime: "Capturado",
+  interval: "Intervalo de captura",
+  size: "Tamaño",
+  sha256: "SHA-256",
+  download: "Descargar PCAP",
+  pageSize: "Filas por página",
 };
 
 export function useBlueTrafficCopy(): Copy {

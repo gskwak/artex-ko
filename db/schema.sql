@@ -1411,6 +1411,25 @@ CREATE INDEX IF NOT EXISTS idx_notification_deliveries_channel
 -- =====================================================================
 -- Blue assets are durable defensive identities. Red exploration assets may be
 -- deleted with a task, company, or host and must not own Blue evidence links.
+CREATE TABLE IF NOT EXISTS blue_companies (
+    id         BIGSERIAL PRIMARY KEY,
+    name       TEXT NOT NULL CHECK (btrim(name) <> '' AND length(name) <= 200),
+    nkey       TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+DROP TRIGGER IF EXISTS trg_blue_companies_upd ON blue_companies;
+CREATE TRIGGER trg_blue_companies_upd BEFORE UPDATE ON blue_companies
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TABLE IF NOT EXISTS blue_company_scope (
+    id         BIGSERIAL PRIMARY KEY,
+    company_id BIGINT NOT NULL REFERENCES blue_companies(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('domain','ip','cidr')),
+    value      TEXT NOT NULL,
+    raw        TEXT NOT NULL,
+    UNIQUE(company_id,kind,value)
+);
+CREATE INDEX IF NOT EXISTS idx_blue_company_scope_company ON blue_company_scope(company_id);
 CREATE TABLE IF NOT EXISTS blue_assets (
     id         BIGSERIAL PRIMARY KEY,
     kind       TEXT NOT NULL CHECK (kind IN ('host','ip','domain','service','application','other')),
@@ -1418,12 +1437,18 @@ CREATE TABLE IF NOT EXISTS blue_assets (
     label      TEXT NOT NULL CHECK (btrim(label) <> '' AND length(label) <= 200),
     status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
     notes      TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 10000),
+    company_id BIGINT REFERENCES blue_companies(id) ON DELETE SET NULL,
+    company_source TEXT NOT NULL DEFAULT 'scope' CHECK (company_source IN ('explicit','scope')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE blue_assets ADD COLUMN IF NOT EXISTS company_id BIGINT REFERENCES blue_companies(id) ON DELETE SET NULL;
+ALTER TABLE blue_assets ADD COLUMN IF NOT EXISTS company_source TEXT NOT NULL DEFAULT 'scope'
+    CHECK (company_source IN ('explicit','scope'));
 CREATE UNIQUE INDEX IF NOT EXISTS uq_blue_assets_identity
     ON blue_assets(kind, lower(btrim(identifier)));
 CREATE INDEX IF NOT EXISTS idx_blue_assets_status ON blue_assets(status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_blue_assets_company ON blue_assets(company_id,kind);
 DROP TRIGGER IF EXISTS trg_blue_assets_upd ON blue_assets;
 CREATE TRIGGER trg_blue_assets_upd BEFORE UPDATE ON blue_assets
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();

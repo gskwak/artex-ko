@@ -32,6 +32,7 @@ func (s *Server) registerBlueAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/blue/assets/{id}/pcap-requests", s.blueCreatePcapRequest)
 	mux.HandleFunc("GET /api/blue/assets/{id}/pcaps", s.blueListAssetPcaps)
 	mux.HandleFunc("GET /api/blue/cases/{id}/pcaps", s.blueListCasePcaps)
+	mux.HandleFunc("GET /api/blue/pcaps", s.blueListPcaps)
 	mux.HandleFunc("GET /api/blue/pcaps/{id}/download", s.blueDownloadPcap)
 
 	// These routes bypass JWT and are each gated below by a narrow collector

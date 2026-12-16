@@ -52,6 +52,19 @@ export interface BlueEvent {
   raw: Record<string, unknown>;
 }
 
+export interface BluePcapOverview {
+  id: number;
+  request_id: number;
+  asset_id: number;
+  asset_label: string;
+  case_id?: number | null;
+  start_at: string;
+  end_at: string;
+  size: number;
+  sha256: string;
+  created_at: string;
+}
+
 export interface BlueAlert {
   id: number;
   rule_id: number;
@@ -234,6 +247,8 @@ export const blueApi = {
   }) => blueRequest<BlueEvent[]>(withQuery("/events", query)),
   traffic: (query?: { limit?: number; offset?: number; q?: string; source?: string; protocol?: string }) =>
     blueRequest<{ items: BlueEvent[]; total: number }>(withQuery("/traffic", query)),
+  pcaps: (query?: { limit?: number; offset?: number; q?: string; asset_id?: number }) =>
+    blueRequest<{ items: BluePcapOverview[]; total: number }>(withQuery("/pcaps", query)),
   getEvent: (id: number) => blueRequest<BlueEvent>(`/events/${id}`),
   moveEventCase: (id: number, caseID: number) =>
     blueRequest<BlueEvent>(`/events/${id}/move-case`, json("POST", { case_id: caseID })),

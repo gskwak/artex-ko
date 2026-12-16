@@ -10,6 +10,8 @@ export interface BlueAsset {
   label: string;
   status: BlueAssetStatus;
   notes: string;
+  company_id?: number | null;
+  company_source?: "explicit" | "scope";
   created_at: string;
   updated_at: string;
 }
@@ -144,24 +146,54 @@ export interface CreateBlueAsset {
   identifier: string;
   label: string;
   notes?: string;
+  company_id?: number;
 }
 
-export type UpdateBlueAsset = Partial<CreateBlueAsset> & { status?: BlueAssetStatus };
+export type UpdateBlueAsset = Partial<CreateBlueAsset> & { status?: BlueAssetStatus; unassign_company?: boolean };
+
+export interface BlueCompanyScope {
+  id: number;
+  kind: "domain" | "ip" | "cidr";
+  value: string;
+  raw: string;
+}
+export interface BlueCompany {
+  id: number;
+  name: string;
+  scope: BlueCompanyScope[];
+  asset_count: number;
+  created_at: string;
+  updated_at: string;
+}
+export interface BlueAssetCounts {
+  counts: Record<string, number>;
+  total: number;
+}
+export interface BlueScopeInput {
+  kind: string;
+  value: string;
+}
 
 export interface BlueAssetListQuery {
   q?: string;
+  dsl?: string;
   status?: BlueAssetStatus;
   limit?: number;
   offset?: number;
+  kind?: BlueAssetKind;
+  company_id?: number;
 }
 
 function listQuery(query?: BlueAssetListQuery): string {
   if (!query) return "";
   const params = new URLSearchParams();
   if (query.q) params.set("q", query.q);
+  if (query.dsl) params.set("dsl", query.dsl);
   if (query.status) params.set("status", query.status);
   if (query.limit !== undefined) params.set("limit", String(query.limit));
   if (query.offset !== undefined) params.set("offset", String(query.offset));
+  if (query.kind) params.set("kind", query.kind);
+  if (query.company_id !== undefined) params.set("company_id", String(query.company_id));
   const value = params.toString();
   return value ? `?${value}` : "";
 }
@@ -188,6 +220,16 @@ async function downloadPcap(id: number): Promise<void> {
 /** Blue-owned assets are independent of Red Team task assets. */
 export const blueAssetsApi = {
   list: (query?: BlueAssetListQuery) => blueRequest<BlueAsset[]>(`/assets${listQuery(query)}`),
+  counts: (query?: Pick<BlueAssetListQuery, "q" | "dsl" | "status" | "company_id">) =>
+    blueRequest<BlueAssetCounts>(`/assets/counts${listQuery(query)}`),
+  companies: () => blueRequest<BlueCompany[]>("/companies"),
+  createCompany: (name: string, scope: BlueScopeInput[]) =>
+    blueRequest<BlueCompany>("/companies", json("POST", { name, scope })),
+  replaceCompanyScope: (id: number, scope: BlueScopeInput[]) =>
+    blueRequest<{ ok: boolean }>(`/companies/${id}/scope`, json("PUT", { scope })),
+  appendCompanyScope: (id: number, scope: BlueScopeInput[]) =>
+    blueRequest<{ ok: boolean }>(`/companies/${id}/scope`, json("POST", { scope })),
+  deleteCompany: (id: number) => blueRequest<{ ok: boolean }>(`/companies/${id}`, { method: "DELETE" }),
   get: (id: number) => blueRequest<BlueAsset>(`/assets/${id}`),
   create: (body: CreateBlueAsset) => blueRequest<BlueAsset>("/assets", json("POST", body)),
   patch: (id: number, body: UpdateBlueAsset) => blueRequest<BlueAsset>(`/assets/${id}`, json("PATCH", body)),

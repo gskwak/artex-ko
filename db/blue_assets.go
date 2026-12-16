@@ -11,22 +11,26 @@ import (
 // A BlueAsset is a durable defensive identity. It does not grant a red-team
 // task permission to inspect or act on the corresponding host.
 type BlueAsset struct {
-	ID         int64     `json:"id"`
-	Kind       string    `json:"kind"`
-	Identifier string    `json:"identifier"`
-	Label      string    `json:"label"`
-	Status     string    `json:"status"`
-	Notes      string    `json:"notes"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID            int64     `json:"id"`
+	Kind          string    `json:"kind"`
+	Identifier    string    `json:"identifier"`
+	Label         string    `json:"label"`
+	Status        string    `json:"status"`
+	Notes         string    `json:"notes"`
+	CompanyID     *int64    `json:"company_id,omitempty"`
+	CompanySource string    `json:"company_source"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type BlueAssetPatch struct {
-	Kind       *string `json:"kind,omitempty"`
-	Identifier *string `json:"identifier,omitempty"`
-	Label      *string `json:"label,omitempty"`
-	Status     *string `json:"status,omitempty"`
-	Notes      *string `json:"notes,omitempty"`
+	Kind            *string `json:"kind,omitempty"`
+	Identifier      *string `json:"identifier,omitempty"`
+	Label           *string `json:"label,omitempty"`
+	Status          *string `json:"status,omitempty"`
+	Notes           *string `json:"notes,omitempty"`
+	CompanyID       *int64  `json:"company_id,omitempty"`
+	UnassignCompany bool    `json:"unassign_company,omitempty"`
 }
 
 // BlueCaseAsset distinguishes an analyst's explicit case link from an asset
@@ -48,11 +52,11 @@ type BlueAssetActivity struct {
 var ErrBlueAssetUnavailable = errors.New("blue-team asset is missing or archived")
 var ErrBlueAssetNotInCase = errors.New("blue-team asset is not linked to the case")
 
-const blueAssetColumns = `id,kind,identifier,label,status,notes,created_at,updated_at`
+const blueAssetColumns = `id,kind,identifier,label,status,notes,company_id,company_source,created_at,updated_at`
 
 func scanBlueAsset(row blueRow) (*BlueAsset, error) {
 	a := &BlueAsset{}
-	if err := row.Scan(&a.ID, &a.Kind, &a.Identifier, &a.Label, &a.Status, &a.Notes,
+	if err := row.Scan(&a.ID, &a.Kind, &a.Identifier, &a.Label, &a.Status, &a.Notes, &a.CompanyID, &a.CompanySource,
 		&a.CreatedAt, &a.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -66,9 +70,33 @@ func (d *DB) CreateBlueAsset(ctx context.Context, a BlueAsset) (*BlueAsset, erro
 	if a.Status == "" {
 		a.Status = "active"
 	}
-	return scanBlueAsset(d.QueryRowContext(ctx, `INSERT INTO blue_assets
-		(kind,identifier,label,status,notes) VALUES ($1,$2,$3,$4,$5)
-		RETURNING `+blueAssetColumns, a.Kind, a.Identifier, a.Label, a.Status, a.Notes))
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(7337741010)`); err != nil {
+		return nil, err
+	}
+	if a.CompanyID != nil {
+		if err = blueCompanyExistsTx(ctx, tx, *a.CompanyID); err != nil {
+			return nil, err
+		}
+		a.CompanySource = "explicit"
+	} else {
+		a.CompanyID, err = resolveBlueCompanyTx(ctx, tx, a.Kind, a.Identifier)
+		if err != nil {
+			return nil, err
+		}
+		a.CompanySource = "scope"
+	}
+	item, err := scanBlueAsset(tx.QueryRowContext(ctx, `INSERT INTO blue_assets
+		(kind,identifier,label,status,notes,company_id,company_source) VALUES ($1,$2,$3,$4,$5,$6,$7)
+		RETURNING `+blueAssetColumns, a.Kind, a.Identifier, a.Label, a.Status, a.Notes, a.CompanyID, a.CompanySource))
+	if err != nil {
+		return nil, err
+	}
+	return item, tx.Commit()
 }
 
 func (d *DB) GetBlueAsset(ctx context.Context, id int64) (*BlueAsset, error) {
@@ -81,13 +109,19 @@ func (d *DB) GetBlueAsset(ctx context.Context, id int64) (*BlueAsset, error) {
 }
 
 func (d *DB) ListBlueAssets(ctx context.Context, query, status string, limit, offset int) ([]BlueAsset, error) {
+	return d.ListBlueAssetsFiltered(ctx, query, status, "", nil, limit, offset)
+}
+
+func (d *DB) ListBlueAssetsFiltered(ctx context.Context, query, status, kind string, companyID *int64, limit, offset int) ([]BlueAsset, error) {
 	rows, err := d.QueryContext(ctx, `SELECT `+blueAssetColumns+` FROM blue_assets
 		WHERE ($1='' OR strpos(lower(identifier),lower($1))>0
 			OR strpos(lower(label),lower($1))>0
 			OR strpos(id::text,$1)>0)
 		AND ($2='' OR status=$2)
-		ORDER BY updated_at DESC,id DESC LIMIT $3 OFFSET $4`,
-		strings.TrimSpace(query), status, blueLimit(limit), blueOffset(offset))
+		AND ($3='' OR kind=$3)
+		AND ($4::bigint IS NULL OR company_id=$4)
+		ORDER BY updated_at DESC,id DESC LIMIT $5 OFFSET $6`,
+		strings.TrimSpace(query), status, kind, companyID, blueLimit(limit), blueOffset(offset))
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +147,20 @@ func (d *DB) PatchBlueAsset(ctx context.Context, id int64, p BlueAssetPatch) (*B
 	if p.Label != nil {
 		*p.Label = strings.TrimSpace(*p.Label)
 	}
-	a, err := scanBlueAsset(d.QueryRowContext(ctx, `UPDATE blue_assets SET
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(7337741010)`); err != nil {
+		return nil, err
+	}
+	if p.CompanyID != nil {
+		if err = blueCompanyExistsTx(ctx, tx, *p.CompanyID); err != nil {
+			return nil, err
+		}
+	}
+	a, err := scanBlueAsset(tx.QueryRowContext(ctx, `UPDATE blue_assets SET
 		kind=COALESCE($2,kind),identifier=COALESCE($3,identifier),
 		label=COALESCE($4,label),status=COALESCE($5,status),notes=COALESCE($6,notes)
 		WHERE id=$1 RETURNING `+blueAssetColumns,
@@ -122,7 +169,29 @@ func (d *DB) PatchBlueAsset(ctx context.Context, id int64, p BlueAssetPatch) (*B
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	return a, err
+	if err != nil {
+		return nil, err
+	}
+	if p.CompanyID != nil || p.UnassignCompany {
+		var companyID *int64
+		if !p.UnassignCompany {
+			companyID = p.CompanyID
+		}
+		a, err = scanBlueAsset(tx.QueryRowContext(ctx, `UPDATE blue_assets SET company_id=$2,company_source='explicit' WHERE id=$1 RETURNING `+blueAssetColumns, id, companyID))
+		if err != nil {
+			return nil, err
+		}
+	} else if a.CompanySource == "scope" && (p.Kind != nil || p.Identifier != nil) {
+		companyID, resolveErr := resolveBlueCompanyTx(ctx, tx, a.Kind, a.Identifier)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		a, err = scanBlueAsset(tx.QueryRowContext(ctx, `UPDATE blue_assets SET company_id=$2 WHERE id=$1 RETURNING `+blueAssetColumns, id, companyID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return a, tx.Commit()
 }
 
 // blueRequireActiveAssetTx takes a shared row lock. Archiving the asset must
@@ -189,7 +258,7 @@ func (d *DB) ListBlueCaseAssets(ctx context.Context, caseID int64) ([]BlueCaseAs
 	for rows.Next() {
 		var a BlueCaseAsset
 		if err := rows.Scan(&a.ID, &a.Kind, &a.Identifier, &a.Label, &a.Status,
-			&a.Notes, &a.CreatedAt, &a.UpdatedAt, &a.ExplicitLink); err != nil {
+			&a.Notes, &a.CompanyID, &a.CompanySource, &a.CreatedAt, &a.UpdatedAt, &a.ExplicitLink); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

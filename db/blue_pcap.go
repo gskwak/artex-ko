@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -31,6 +32,12 @@ type BluePcapFile struct {
 	SHA256    string    `json:"sha256"`
 	Path      string    `json:"-"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// BluePcapOverview adds the asset label for the cross-asset traffic view.
+type BluePcapOverview struct {
+	BluePcapFile
+	AssetLabel string `json:"asset_label"`
 }
 
 const bluePcapRequestColumns = `id,asset_id,case_id,start_at,end_at,status,created_at,fulfilled_at`
@@ -119,6 +126,45 @@ func (d *DB) ListBluePcapFiles(ctx context.Context, assetID int64, caseID *int64
 		out = append(out, *item)
 	}
 	return out, rows.Err()
+}
+
+// PageBluePcapFiles lists stored defensive packet captures without reading the
+// Red Team recording proxy or loading packet contents into the API response.
+func (d *DB) PageBluePcapFiles(ctx context.Context, query string, assetID *int64, limit, offset int) ([]BluePcapOverview, int64, error) {
+	query = strings.TrimSpace(query)
+	where := ` FROM blue_pcap_files p JOIN blue_assets a ON a.id=p.asset_id
+		WHERE ($1::text='' OR strpos(lower(a.label),lower($1))>0
+			OR strpos(lower(a.identifier),lower($1))>0
+			OR strpos(lower(p.sha256),lower($1))>0
+			OR strpos(p.id::text,$1)>0)
+		AND ($2::bigint IS NULL OR p.asset_id=$2)`
+	var total int64
+	if err := d.QueryRowContext(ctx, `SELECT count(*)`+where, query, assetID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := d.QueryContext(ctx, `SELECT p.id,p.request_id,p.asset_id,p.case_id,p.start_at,p.end_at,
+		p.size,p.sha256,p.path,p.created_at,a.label`+where+`
+		ORDER BY p.created_at DESC,p.id DESC LIMIT $3 OFFSET $4`,
+		query, assetID, blueLimit(limit), blueOffset(offset))
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []BluePcapOverview{}
+	for rows.Next() {
+		item := BluePcapOverview{}
+		var caseID sql.NullInt64
+		if err := rows.Scan(&item.ID, &item.RequestID, &item.AssetID, &caseID,
+			&item.StartAt, &item.EndAt, &item.Size, &item.SHA256, &item.Path,
+			&item.CreatedAt, &item.AssetLabel); err != nil {
+			return nil, 0, err
+		}
+		if caseID.Valid {
+			item.CaseID = &caseID.Int64
+		}
+		out = append(out, item)
+	}
+	return out, total, rows.Err()
 }
 
 func (d *DB) GetBluePcapFile(ctx context.Context, id int64) (*BluePcapFile, error) {
