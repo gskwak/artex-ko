@@ -521,6 +521,25 @@ func (s *Server) seedOrchestrationTools() {
 	// Pentest bindings need no migration: BuiltinToolSeeds already binds
 	// list_assets, insert_assets, report_finding, list_findings, and
 	// list_companies for fresh databases.
+	s.seedBlueChatAgentBindings() // Copy auto/pentest bindings to their blue team mirrors (one time). Must run last.
+}
+
+// seedBlueChatAgentBindings gives each blue team chat agent the tool, MCP and
+// skill bindings of the red agent it mirrors, ONCE (guarded by a settings flag),
+// so a later manual unbind on the blue agent sticks. It runs after every other
+// binding migration so the copy reflects the red agent's settled defaults.
+func (s *Server) seedBlueChatAgentBindings() {
+	const flag = "blue_chat_agent_bindings_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	for dst, src := range db.BlueChatAgentMirrors {
+		if err := s.m.pg.CopyAgentBindings(src, dst); err != nil {
+			log.Printf("[blue chat] failed to copy %s bindings to %s: %v", src, dst, err)
+			return // Leave the flag unset so startup can retry.
+		}
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
 }
 
 // refreshBuiltinToolSchemas propagates code schema/description changes on the
@@ -774,7 +793,7 @@ func (s *Server) seedReporterAgent() {
 	if exist, _ := s.m.pg.GetAgentByKey("reporter"); exist != nil {
 		return // Preserve an agent already using this key.
 	}
-	a, err := s.m.pg.CreateAgent("reporter", reporterAgentName, reporterAgentDescription)
+	a, err := s.m.pg.CreateAgent("reporter", reporterAgentName, reporterAgentDescription, db.TeamRed)
 	if err != nil {
 		log.Printf("[reporter] failed to create agent: %v", err)
 		return

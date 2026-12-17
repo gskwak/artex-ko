@@ -450,11 +450,11 @@ func TestBlueAPIRedFindingHandoffAndConversationIsolationPG(t *testing.T) {
 		t.Fatalf("replayed handoff duplicated or overwrote case: first=%+v replay=%+v", linked, replay)
 	}
 
-	// Blue analyst conversations have dedicated Blue routes. The generic Red
-	// conversation API must neither create one nor reveal an existing Blue
-	// conversation through its message endpoint.
+	// Blue analyst is a blue team agent. The generic Red conversation API must
+	// neither create one (it does not see blue agents at all) nor reveal an
+	// existing Blue conversation through its message endpoint.
 	blueAPIRequest(t, h, token, http.MethodPost, "/api/conversations",
-		map[string]any{"agent_key": "blue_analyst", "title": fixture}, http.StatusForbidden, nil)
+		map[string]any{"agent_key": "blue_analyst", "title": fixture}, http.StatusNotFound, nil)
 	forged, err := pg.CreateConversation("blue_analyst", fixture, nil)
 	if err != nil {
 		t.Fatalf("seed forged blue analyst conversation: %v", err)

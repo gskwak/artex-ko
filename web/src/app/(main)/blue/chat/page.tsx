@@ -3,29 +3,31 @@
 import * as React from "react";
 
 import {
-  ArrowUp,
+  ArrowUpIcon,
   Bot,
-  ChevronDown,
-  ChevronRight,
-  FolderOpen,
-  ListChecks,
-  Loader2,
-  MoreHorizontal,
-  Paperclip,
-  Pencil,
-  Pin,
-  PinOff,
-  Plus,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ListChecksIcon,
+  Loader2Icon,
+  MoreHorizontalIcon,
+  PaperclipIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  PlusIcon,
   Square,
-  Trash2,
-  X,
-  Zap,
+  Trash2Icon,
+  XIcon,
+  ZapIcon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
-import { Transcript } from "@/components/transcript";
+import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/components/approval-execution-focus";
+import { MentionTextarea } from "@/components/mention-textarea";
 import { SideQuestionButton, SideQuestionWorkspace } from "@/components/side-question-workspace";
+import { TodoPopover } from "@/components/todo-popover";
+import { Transcript } from "@/components/transcript";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,292 +44,284 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
-import { useActiveLocale } from "@/i18n/locale-store";
 import { useSideQuestions } from "@/hooks/use-side-questions";
 import { mergeActivities } from "@/lib/activity-merge";
 import { api } from "@/lib/api";
-import { type BlueCase, blueApi } from "@/lib/blue-api";
-import { type BlueChatAttachment, blueChatApi } from "@/lib/blue-chat-api";
-import { useBlueChatCopy } from "@/lib/blue-chat-copy";
-import { parseBlueEvidenceIDs } from "@/lib/blue-evidence-ids";
+import { blueChatApi } from "@/lib/blue-chat-api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
+import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { isBtwCommand } from "@/lib/side-questions";
-import type { Activity, Conversation, LLMProfile } from "@/lib/types";
+import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-import { BlueError } from "../_components/blue-ui";
+// fmtBytes renders a human file size for attachment chips (mirrors transcript.tsx).
+function fmtBytes(n: number): string {
+  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
+  if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+// fmtTokens renders a compact token count (1234 → 1.2k, 2_000_000 → 2M).
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+  return String(n);
+}
+
+// fmtDuration renders an elapsed milliseconds span compactly (90s → 1m30s).
+function fmtDuration(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m${String(s % 60).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h${String(m % 60).padStart(2, "0")}m`;
+}
+
+// HISTORY_PAGE is how many steps one history page loads: the latest page on open,
+// then one more page each time the user scrolls to the top. Kept modest so a long
+// thread stays snappy (only ~a page of rows is in the DOM until you scroll up).
+// The blue chat defaults to the blue team counterpart of Auto.
+const BLUE_DEFAULT_AGENT = "blue_auto";
 
 const HISTORY_PAGE = 200;
 const CONVERSATION_LIST_PAGE = 100;
-type CaseSelection = Pick<BlueCase, "id" | "title">;
 
-const BLUE_CHAT_FILE_TYPES = new Set([
-  "txt", "log", "md", "json", "jsonl", "ndjson", "csv", "yaml", "yml", "xml", "conf", "ini", "toml",
-  "go", "py", "js", "jsx", "ts", "tsx", "java", "sh", "ps1", "sql",
-]);
+// Which agent groups the user has collapsed in the left rail. Persisted so the
+// rail looks the same after a reload; unknown keys are harmless (a deleted agent
+// simply never renders a group again).
+const COLLAPSED_AGENTS_KEY = "artex.blue-chat.collapsed-agents";
 
-function formatBytes(size: number): string {
-  if (size >= 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${size} B`;
-}
-
-function formatTokens(size: number): string {
-  if (size >= 1_000_000) return `${(size / 1_000_000).toFixed(size >= 10_000_000 ? 0 : 1)}M`;
-  if (size >= 1000) return `${(size / 1000).toFixed(size >= 10_000 ? 0 : 1)}k`;
-  return String(size);
-}
-
-async function readBlueChatAttachments(files: File[], current: BlueChatAttachment[]): Promise<BlueChatAttachment[]> {
-  if (files.length + current.length > 5) throw new Error("attachment limit");
-  const incoming: BlueChatAttachment[] = [];
-  for (const file of files) {
-    const extension = file.name.split(".").pop()?.toLowerCase();
-    if (!extension || !BLUE_CHAT_FILE_TYPES.has(extension) || file.size === 0 || file.size > 8 * 1024) {
-      throw new Error("invalid attachment");
-    }
-    const content = await file.text();
-    if (content.includes("\0") || new TextEncoder().encode(content).length !== file.size) {
-      throw new Error("invalid UTF-8 attachment");
-    }
-    incoming.push({ name: file.name, content, size: file.size });
-  }
-  if ([...current, ...incoming].reduce((total, file) => total + file.size, 0) > 24 * 1024) {
-    throw new Error("attachment limit");
-  }
-  return incoming;
-}
-
-function CaseEvidencePicker({
-  selected,
-  onChange,
-  disabled,
-}: {
-  selected: CaseSelection | null;
-  onChange: (item: CaseSelection | null) => void;
-  disabled?: boolean;
-}) {
-  const copy = useBlueChatCopy();
-  const [open, setOpen] = React.useState(false);
-  const [cases, setCases] = React.useState<BlueCase[]>([]);
-  const [query, setQuery] = React.useState("");
-  const [loading, setLoading] = React.useState(false);
-  const [lookupBusy, setLookupBusy] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!open) return;
-    let active = true;
-    setLoading(true);
-    const timer = setTimeout(
-      () => {
-        blueApi
-          .cases({ limit: 100, q: query.trim() })
-          .then(
-            (items) => {
-              if (active) setCases(items);
-            },
-            (cause: unknown) => {
-              if (active) toast.error(cause instanceof Error ? cause.message : copy.loadFailed);
-            },
-          )
-          .finally(() => {
-            if (active) setLoading(false);
-          });
-      },
-      query.trim() ? 200 : 0,
-    );
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [open, query, copy.loadFailed]);
-
-  const lookupID = Number(query.trim());
-  const canLookupID = Number.isSafeInteger(lookupID) && lookupID > 0 && !cases.some((item) => item.id === lookupID);
-
-  async function findByID() {
-    if (!canLookupID || lookupBusy) return;
-    setLookupBusy(true);
-    try {
-      const item = await blueApi.getCase(lookupID);
-      onChange(item);
-      setOpen(false);
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : copy.caseLookupFailed);
-    } finally {
-      setLookupBusy(false);
-    }
-  }
-
-  return (
-    <div className="flex min-w-0 items-center gap-1.5">
-      <Popover open={open} onOpenChange={disabled ? undefined : setOpen}>
-        <PopoverTrigger asChild>
-          <Button type="button" variant="outline" size="sm" disabled={disabled} className="max-w-full">
-            <FolderOpen className="size-3.5" />
-            <span className="truncate" title={selected?.title}>
-              {selected ? `${copy.caseEvidence} #${selected.id}: ${selected.title}` : copy.attachCase}
-            </span>
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-72 p-2">
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && canLookupID) {
-                event.preventDefault();
-                void findByID();
-              }
-            }}
-            placeholder={copy.caseSearch}
-            aria-label={copy.caseSearch}
-            className="h-8 text-xs"
-          />
-          <div className="mt-2 max-h-52 overflow-y-auto">
-            {loading && <p className="px-2 py-3 text-xs text-muted-foreground">{copy.loading}</p>}
-            {!loading && cases.length === 0 && (
-              <p className="px-2 py-3 text-xs text-muted-foreground">{copy.noCaseMatches}</p>
-            )}
-            {!loading &&
-              cases.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="flex w-full flex-col rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
-                  onClick={() => {
-                    onChange(item);
-                    setOpen(false);
-                  }}
-                >
-                  <span className="truncate font-medium">
-                    #{item.id} · {item.title}
-                  </span>
-                  <span className="text-muted-foreground">{item.status}</span>
-                </button>
-              ))}
-          </div>
-          {canLookupID && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="mt-2 w-full"
-              onClick={() => void findByID()}
-              disabled={lookupBusy}
-            >
-              {lookupBusy && <Loader2 className="size-3.5 animate-spin" />}#{lookupID}
-            </Button>
-          )}
-        </PopoverContent>
-      </Popover>
-      {selected && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          disabled={disabled}
-          onClick={() => onChange(null)}
-          aria-label={copy.removeCase}
-          title={copy.removeCase}
-        >
-          <X className="size-3.5" />
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function EvidenceIDInputs({
-  caseSelected,
-  eventIDs,
-  alertIDs,
-  onEventIDsChange,
-  onAlertIDsChange,
-  disabled,
-}: {
-  caseSelected: boolean;
-  eventIDs: string;
-  alertIDs: string;
-  onEventIDsChange: (value: string) => void;
-  onAlertIDsChange: (value: string) => void;
-  disabled?: boolean;
-}) {
-  const copy = useBlueChatCopy();
-  const inputID = React.useId();
-  const invalidEvent = caseSelected && eventIDs.trim() !== "" && parseBlueEvidenceIDs(eventIDs) === null;
-  const invalidAlert = caseSelected && alertIDs.trim() !== "" && parseBlueEvidenceIDs(alertIDs) === null;
-  const invalid = invalidEvent || invalidAlert;
-  return (
-    <div className="space-y-1.5">
-      <div className="grid gap-2 sm:grid-cols-2">
-        <label htmlFor={`${inputID}-events`} className="space-y-1 text-xs text-muted-foreground">
-          <span>{copy.evidenceEventIDs}</span>
-          <Input
-            id={`${inputID}-events`}
-            value={eventIDs}
-            onChange={(event) => onEventIDsChange(event.target.value)}
-            placeholder="1, 2, 3"
-            disabled={!caseSelected || disabled}
-            aria-invalid={invalidEvent}
-            className="h-8 text-xs"
-          />
-        </label>
-        <label htmlFor={`${inputID}-alerts`} className="space-y-1 text-xs text-muted-foreground">
-          <span>{copy.evidenceAlertIDs}</span>
-          <Input
-            id={`${inputID}-alerts`}
-            value={alertIDs}
-            onChange={(event) => onAlertIDsChange(event.target.value)}
-            placeholder="1, 2, 3"
-            disabled={!caseSelected || disabled}
-            aria-invalid={invalidAlert}
-            className="h-8 text-xs"
-          />
-        </label>
-      </div>
-      <p className={cn("text-[11px] text-muted-foreground", invalid && "text-destructive")}>
-        {invalid ? copy.evidenceIDsInvalid : caseSelected ? copy.evidenceIDsHint : copy.evidenceIDsNeedsCase}
-      </p>
-    </div>
-  );
-}
-
-function pinned(conversation: Conversation): boolean {
+function conversationIsPinned(conversation: Conversation): boolean {
   return conversation.pinned ?? Boolean(conversation.pinned_at);
 }
 
-function ModelPicker({
+// AgentGroup is one collapsible section of the left rail: all unpinned
+// conversations of a single agent, newest activity first.
+interface AgentGroup {
+  key: string;
+  name: string;
+  conversations: Conversation[];
+  runningCount: number;
+}
+
+// groupByAgent buckets conversations by agent, preserving the incoming order
+// both inside a group and across groups. The server already sorts by updated_at
+// DESC, so first-appearance order == most-recently-active group first.
+function groupByAgent(conversations: Conversation[], agentByKey: Map<string, Agent>): AgentGroup[] {
+  const groups = new Map<string, AgentGroup>();
+  for (const conversation of conversations) {
+    let group = groups.get(conversation.agent_key);
+    if (!group) {
+      group = {
+        key: conversation.agent_key,
+        name: agentByKey.get(conversation.agent_key)?.name || conversation.agent_key,
+        conversations: [],
+        runningCount: 0,
+      };
+      groups.set(conversation.agent_key, group);
+    }
+    group.conversations.push(conversation);
+    if (conversation.running) group.runningCount++;
+  }
+  return [...groups.values()];
+}
+
+// LiveBadge is the small pulsing "실시간" chip reused from the task's main-agent
+// console — shown while a turn is streaming.
+function LiveBadge() {
+  const t = useTranslations("chat");
+  return (
+    <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
+      <span className="size-1 animate-pulse rounded-full bg-blue-500" />
+      {t("live")}
+    </span>
+  );
+}
+
+// Composer is the shared bottom input (textarea grows to a cap, Enter sends,
+// Shift+Enter newlines) — the same affordance across DraftChat and ChatView.
+function Composer({
+  value,
+  onChange,
+  onSend,
+  disabled,
+  placeholder,
+  leftSlot,
+  running,
+  onStop,
+  stopDisabled,
+  attachments,
+  onPickFiles,
+  onRemoveAttachment,
+  uploading,
+  allowBtw,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onSend: () => void;
+  disabled: boolean;
+  placeholder: string;
+  leftSlot?: React.ReactNode;
+  running?: boolean;
+  onStop?: () => void;
+  stopDisabled?: boolean;
+  // 방식1 파일 업로드: onPickFiles 를 넘겨야 클립 버튼 + 첨부 chip 미리 보기를 표시한다.
+  attachments?: ChatAttachment[];
+  onPickFiles?: (files: File[]) => void;
+  onRemoveAttachment?: (path: string) => void;
+  uploading?: boolean;
+  allowBtw?: boolean;
+}) {
+  const t = useTranslations("chat");
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const atts = attachments ?? [];
+  // 전송 키는 시스템 설정(localStorage)으로 결정하며, 기본값은 Enter 전송이다.
+  const sendMode = useChatSendMode();
+  function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (!shouldSubmitOnKey(e, sendMode)) return;
+    e.preventDefault();
+    onSend();
+  }
+  return (
+    <div className="border-t p-3">
+      {atts.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {atts.map((a) => (
+            <div
+              key={a.path}
+              className="flex items-center gap-1.5 rounded-md border bg-muted/50 px-2 py-1 text-xs"
+              title={a.path}
+            >
+              <PaperclipIcon className="size-3 shrink-0 text-primary" />
+              <span className="max-w-[160px] truncate">{a.name}</span>
+              <span className="text-muted-foreground">{fmtBytes(a.size)}</span>
+              {onRemoveAttachment && (
+                <button
+                  type="button"
+                  className="ml-0.5 text-muted-foreground hover:text-foreground"
+                  onClick={() => onRemoveAttachment(a.path)}
+                  title={t("composer.removeAttachment")}
+                >
+                  <XIcon className="size-3" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {leftSlot ? <div className="w-full sm:w-auto">{leftSlot}</div> : null}
+        {onPickFiles && (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                // FileList 는 input 요소에 live 바인딩되어 있어, 먼저 배열로 스냅샷한 뒤 value 를 비워야 한다.
+                // 그러지 않으면 비동기 onPickFiles(예: 초안 상태에서 먼저 대화를 생성)가 재개될 때 빈 목록을 받는다.
+                const picked = Array.from(e.target.files ?? []);
+                e.target.value = ""; // allow re-picking the same file
+                if (picked.length > 0) onPickFiles(picked);
+              }}
+            />
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled || uploading}
+              title={t("composer.uploadFile")}
+            >
+              {uploading ? <Loader2Icon className="size-4 animate-spin" /> : <PaperclipIcon className="size-4" />}
+            </Button>
+          </>
+        )}
+        <MentionTextarea
+          className="max-h-40 min-h-10 min-w-0 flex-1 resize-none"
+          rows={1}
+          placeholder={placeholder}
+          value={value}
+          disabled={disabled && !(running && allowBtw)}
+          onValueChange={onChange}
+          onKeyDown={onKeyDown}
+        />
+        {running && allowBtw && isBtwCommand(value) && (
+          <Button
+            size="icon"
+            onClick={onSend}
+            aria-label={t("composer.sendSideQuestion")}
+            title={t("composer.sendSideQuestion")}
+          >
+            <ArrowUpIcon />
+          </Button>
+        )}
+        {running ? (
+          // while a run is in flight the send button becomes a stop button —
+          // aborts just this session (the trigger queue keeps going).
+          <Button
+            size="icon"
+            variant="destructive"
+            onClick={onStop}
+            disabled={stopDisabled}
+            title={t("composer.stopRun")}
+          >
+            <Square className="size-3.5 fill-current" />
+          </Button>
+        ) : (
+          <Button
+            size="icon"
+            onClick={onSend}
+            disabled={disabled || (!value.trim() && atts.length === 0)}
+            title={t("composer.sendMessage")}
+            aria-label={t("composer.sendMessage")}
+          >
+            <ArrowUpIcon />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// LLMProfileRow shows the active LLM config below the composer and lets the user
+// switch it via a Popover. `selected` is the profile id or null for default.
+function LLMProfileRow({
   profiles,
   selected,
   onChange,
   disabled,
+  rightSlot,
 }: {
   profiles: LLMProfile[];
   selected: number | null;
   onChange: (id: number | null) => void;
   disabled?: boolean;
+  rightSlot?: React.ReactNode;
 }) {
-  const copy = useBlueChatCopy();
   const t = useTranslations("chat");
   const [open, setOpen] = React.useState(false);
-  const defaultProfile = profiles.find((profile) => profile.is_default);
-  const currentProfile = selected == null ? null : profiles.find((profile) => Number(profile.id) === selected);
-  const defaultLabel = defaultProfile ? t("llmProfile.defaultNamed", { name: defaultProfile.name }) : copy.defaultModel;
-  const label = currentProfile?.name ?? defaultLabel;
+  const activeDefault = profiles.find((p) => p.is_default);
+  const current = selected != null ? profiles.find((p) => Number(p.id) === selected) : null;
+  const defaultLabel = activeDefault
+    ? t("llmProfile.defaultNamed", { name: activeDefault.name })
+    : t("llmProfile.default");
+  const label = current ? current.name : defaultLabel;
+
   return (
     <div className="flex min-w-0 shrink-0 items-center gap-1 px-1 pt-0.5 pb-1">
-      <Zap className="size-3 shrink-0 text-muted-foreground/50" />
-      <span className="truncate text-xs text-muted-foreground/70" title={label}>
+      <ZapIcon className="text-muted-foreground/50 size-3 shrink-0" />
+      <span className="truncate text-muted-foreground/70 text-xs" title={label}>
         {label}
       </span>
       <Popover open={open} onOpenChange={disabled ? undefined : setOpen}>
@@ -335,14 +329,15 @@ function ModelPicker({
           <button
             type="button"
             disabled={disabled}
-            className="flex shrink-0 items-center gap-0.5 text-xs text-primary hover:underline disabled:pointer-events-none disabled:opacity-40"
+            className="flex shrink-0 items-center gap-0.5 text-primary text-xs hover:underline disabled:pointer-events-none disabled:opacity-40"
           >
             {t("llmProfile.change")}
-            <ChevronDown className="size-3" />
+            <ChevronDownIcon className="size-3" />
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64 p-1">
-          <p className="px-2 py-1 text-[11px] font-medium text-muted-foreground">{t("llmProfile.select")}</p>
+          <p className="text-muted-foreground px-2 py-1 text-[11px] font-medium">{t("llmProfile.select")}</p>
+          {/* default option */}
           <button
             type="button"
             onClick={() => {
@@ -355,648 +350,582 @@ function ModelPicker({
             )}
           >
             <span className="text-sm">{defaultLabel}</span>
-            {defaultProfile && (
-              <span className="text-[11px] text-muted-foreground">
-                {defaultProfile.format} · {defaultProfile.model}
+            {activeDefault && (
+              <span className="text-muted-foreground text-[11px]">
+                {activeDefault.format} · {activeDefault.model}
               </span>
             )}
           </button>
-          {profiles.map((profile) => (
+          {profiles.map((p) => (
             <button
-              key={profile.id}
+              key={p.id}
               type="button"
               onClick={() => {
-                onChange(Number(profile.id));
+                onChange(Number(p.id));
                 setOpen(false);
               }}
               className={cn(
                 "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-accent",
-                selected === Number(profile.id) && "bg-accent",
+                selected === Number(p.id) && "bg-accent",
               )}
             >
-              <span className="text-sm">{profile.name}</span>
-              <span className="text-[11px] text-muted-foreground">
-                {profile.format} · {profile.model}
+              <span className="text-sm">{p.name}</span>
+              <span className="text-muted-foreground text-[11px]">
+                {p.format} · {p.model}
               </span>
             </button>
           ))}
         </PopoverContent>
       </Popover>
+      {rightSlot}
     </div>
   );
 }
 
-function Composer({
-  value,
-  onChange,
-  onSend,
-  onStop,
-  busy,
-  running,
-  disabled,
-  leftSlot,
-  evidenceSlot,
-  attachments,
-  onPickFiles,
-  onRemoveAttachment,
-  allowBtw,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  onSend: () => void;
-  onStop?: () => void;
-  busy: boolean;
-  running: boolean;
-  disabled?: boolean;
-  leftSlot?: React.ReactNode;
-  evidenceSlot?: React.ReactNode;
-  attachments?: BlueChatAttachment[];
-  onPickFiles?: (files: File[]) => void;
-  onRemoveAttachment?: (index: number) => void;
-  allowBtw?: boolean;
-}) {
-  const copy = useBlueChatCopy();
-  const t = useTranslations("chat");
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const files = attachments ?? [];
-  const sendMode = useChatSendMode();
-  const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!shouldSubmitOnKey(event, sendMode)) return;
-    event.preventDefault();
-    if (!busy && !disabled && (allowBtw && isBtwCommand(value) || !running && (value.trim() || files.length > 0))) onSend();
-  };
-  return (
-    <div className="border-t p-3">
-      {files.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-1.5">
-          {files.map((file, index) => (
-            <div key={`${file.name}-${index}`} className="flex items-center gap-1.5 rounded-md border bg-muted/50 px-2 py-1 text-xs">
-              <Paperclip className="size-3 shrink-0 text-primary" />
-              <span className="max-w-[160px] truncate">{file.name}</span>
-              <span className="text-muted-foreground">{formatBytes(file.size)}</span>
-              {onRemoveAttachment && (
-                <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => onRemoveAttachment(index)} title={t("composer.removeAttachment")}>
-                  <X className="size-3" />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        {leftSlot && <div className="w-full sm:w-auto">{leftSlot}</div>}
-        {onPickFiles && (
-          <>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept={[...BLUE_CHAT_FILE_TYPES].map((extension) => `.${extension}`).join(",")}
-              className="hidden"
-              onChange={(event) => {
-                const selected = Array.from(event.target.files ?? []);
-                event.target.value = "";
-                if (selected.length > 0) onPickFiles(selected);
-              }}
-            />
-            <Button type="button" size="icon" variant="ghost" onClick={() => fileInputRef.current?.click()} disabled={busy || running || disabled} title={copy.attachmentLimit} aria-label={t("composer.uploadFile")}>
-              <Paperclip className="size-4" />
-            </Button>
-          </>
-        )}
-        <Textarea
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder={copy.placeholder}
-          aria-label={copy.placeholder}
-          className="max-h-40 min-h-10 min-w-0 flex-1 resize-none"
-          rows={1}
-          maxLength={16000}
-          disabled={busy || disabled || running && !allowBtw}
-        />
-        {running && allowBtw && isBtwCommand(value) && (
-          <Button size="icon" onClick={onSend} aria-label={t("composer.sendSideQuestion")} title={t("composer.sendSideQuestion")}>
-            <ArrowUp className="size-4" />
-          </Button>
-        )}
-        {running ? (
-          <Button
-            size="icon"
-            variant="destructive"
-            onClick={onStop}
-            disabled={busy}
-            aria-label={copy.stop}
-            title={copy.stop}
-          >
-            <Square className="size-3.5 fill-current" />
-          </Button>
-        ) : (
-          <Button
-            size="icon"
-            onClick={onSend}
-            disabled={busy || Boolean(disabled) || (!value.trim() && files.length === 0)}
-            aria-label={copy.send}
-            title={copy.send}
-          >
-            <ArrowUp className="size-4" />
-          </Button>
-        )}
-      </div>
-      {evidenceSlot && <div className="mt-2">{evidenceSlot}</div>}
-    </div>
-  );
-}
-
-function ConversationView({
-  conversation,
+// DraftChat is the default right-pane view: a fresh chat (agent picker in the
+// header, centered empty state, composer) with NO conversation created yet. The
+// conversation is created lazily on the first send (ChatGPT-style), then the
+// parent switches to the real ChatView.
+function DraftChat({
+  agents,
   profiles,
-  onUpdated,
+  onStarted,
 }: {
-  conversation: Conversation;
+  agents: Agent[];
   profiles: LLMProfile[];
-  onUpdated: () => void;
+  onStarted: (c: Conversation, pending?: { input?: string; attachments?: ChatAttachment[] }) => void;
 }) {
-  const copy = useBlueChatCopy();
   const t = useTranslations("chat");
-  const side = useSideQuestions(`/api/blue/conversations/${conversation.id}`);
-  const [messages, setMessages] = React.useState<Activity[]>([]);
-  const [loaded, setLoaded] = React.useState(false);
-  const [loadError, setLoadError] = React.useState("");
-  const [hasMore, setHasMore] = React.useState(false);
-  const [loadingMore, setLoadingMore] = React.useState(false);
-  const loadingMoreRef = React.useRef(false);
-  const [running, setRunning] = React.useState(!!conversation.running);
-  const [busy, setBusy] = React.useState(false);
+  const [agentKey, setAgentKey] = React.useState("");
+  const [llmProfileId, setLlmProfileId] = React.useState<number | null>(null);
   const [input, setInput] = React.useState("");
-  const [attachments, setAttachments] = React.useState<BlueChatAttachment[]>([]);
-  const [attachedCase, setAttachedCase] = React.useState<CaseSelection | null>(null);
-  const [eventIDsInput, setEventIDsInput] = React.useState("");
-  const [alertIDsInput, setAlertIDsInput] = React.useState("");
-  const [profileBusy, setProfileBusy] = React.useState(false);
-  const cursorRef = React.useRef(0);
-  const earliestRef = React.useRef(0);
-  const contentRef = React.useRef<HTMLDivElement | null>(null);
-  const atBottomRef = React.useRef(true);
-  const loadEarlierRef = React.useRef<() => void>(() => {});
-  const wasRunningRef = React.useRef(!!conversation.running);
-  const viewport = React.useCallback(
-    () => contentRef.current?.closest('[data-slot="scroll-area-viewport"]') as HTMLElement | null,
-    [],
+  const [sending, setSending] = React.useState(false);
+  const [uploading, setUploading] = React.useState(false);
+
+  // default the agent to Auto once agents load.
+  React.useEffect(() => {
+    if (!agentKey && agents.some((a) => a.key === BLUE_DEFAULT_AGENT)) setAgentKey(BLUE_DEFAULT_AGENT);
+    else if (!agentKey && agents.length > 0) setAgentKey(agents[0].key);
+  }, [agentKey, agents]);
+
+  const agent = agents.find((a) => a.key === agentKey);
+
+  async function send() {
+    const msg = input.trim();
+    if (!msg || !agentKey || sending) return;
+    setSending(true);
+    try {
+      const c = await blueChatApi.createConversation(agentKey, "", llmProfileId);
+      await blueChatApi.sendConversationMessage(c.id, msg);
+      onStarted(c);
+    } catch (e) {
+      toast.error(t("toast.sendFailed", { msg: (e as Error).message }));
+      setSending(false);
+    }
+  }
+
+  // Attachments need a conversation to own the uploads dir (sessions/conv-<id>/),
+  // and a draft has none yet — so picking a file CREATES the conversation, uploads
+  // into it, then hands off to ChatView carrying the typed text + attachments (the
+  // user sends from there). Mirrors the task main-agent console's upload, adapted to
+  // the ChatGPT-style lazy-create flow.
+  async function pickFiles(files: File[]) {
+    if (files.length === 0 || !agentKey || uploading || sending) return;
+    setUploading(true);
+    try {
+      const c = await blueChatApi.createConversation(agentKey, "", llmProfileId);
+      const r = await blueChatApi.chatUpload(c.id, files);
+      onStarted(c, { input, attachments: r.attachments });
+    } catch (e) {
+      toast.error(t("toast.uploadFailed", { msg: (e as Error).message }));
+      setUploading(false);
+    }
+  }
+
+  const agentPicker = (
+    <Select value={agentKey} onValueChange={setAgentKey}>
+      <SelectTrigger className="w-full sm:w-40">
+        <SelectValue placeholder={t("agentPicker.placeholder")} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {agents.map((a) => (
+            <SelectItem key={a.key} value={a.key}>
+              <span className="flex items-center gap-2">
+                <Bot className="size-3.5" />
+                {a.name}
+                {!a.builtin && (
+                  <Badge variant="outline" className="px-1 py-0 text-[9px]">
+                    {t("custom")}
+                  </Badge>
+                )}
+              </span>
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: running is a live status; resetting history is only for a different conversation.
+  return (
+    <>
+      {/* empty / landing state fills the panel */}
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4 text-center">
+        <div className="bg-primary/10 flex size-12 items-center justify-center rounded-full">
+          <Bot className="text-primary size-6" />
+        </div>
+        <div className="text-sm font-medium">{t("emptyStart", { agent: agent?.name ?? "에이전트" })}</div>
+        {agent?.description && <p className="text-muted-foreground max-w-md text-xs">{agent.description}</p>}
+      </div>
+
+      <Composer
+        value={input}
+        onChange={setInput}
+        onSend={send}
+        disabled={sending || uploading || !agentKey}
+        placeholder={t("composer.placeholder")}
+        leftSlot={agentPicker}
+        onPickFiles={pickFiles}
+        uploading={uploading}
+      />
+      <LLMProfileRow
+        profiles={profiles}
+        selected={llmProfileId}
+        onChange={setLlmProfileId}
+        disabled={sending || uploading}
+      />
+    </>
+  );
+}
+
+// ChatView is the right pane for one conversation — mirrors the task detail's
+// main-agent console: header with agent + live badge + token/duration meta, a
+// scroll-stick transcript (chat mode), and the composer.
+function ChatView({
+  conv,
+  agents,
+  profiles,
+  initial,
+  onTitleMaybeChanged,
+  onConvUpdated,
+}: {
+  conv: Conversation;
+  agents: Agent[];
+  profiles: LLMProfile[];
+  // pending text + already-uploaded attachments handed off from a draft that
+  // created this conversation via the paperclip (consumed once, on mount).
+  initial?: { input?: string; attachments?: ChatAttachment[] };
+  onTitleMaybeChanged: () => void;
+  onConvUpdated: () => void;
+}) {
+  const t = useTranslations("chat");
+  const approvalFocus = useApprovalFocus({ conversationId: conv.id });
+  const [messages, setMessages] = React.useState<Activity[]>([]);
+  const [running, setRunning] = React.useState(false);
+  const [input, setInput] = React.useState(initial?.input ?? "");
+  const [sending, setSending] = React.useState(false);
+  const [stopping, setStopping] = React.useState(false);
+  // 방식1 파일 업로드: 이미 업로드한 첨부(sessions/conv-<id>/uploads/ 에 저장)를 다음 메시지와 함께 보낸다.
+  const [attachments, setAttachments] = React.useState<ChatAttachment[]>(initial?.attachments ?? []);
+  const [uploading, setUploading] = React.useState(false);
+  const cursorRef = React.useRef(0); // newest loaded id — incremental-tail anchor
+  const earliestRef = React.useRef(0); // earliest loaded id — reverse-pagination anchor
+  const hasMoreRef = React.useRef(false); // older history remains above the loaded window
+  const loadingMoreRef = React.useRef(false); // guard: one scroll-up load at a time
+  const [historyLoaded, setHistoryLoaded] = React.useState(false);
+  const [hasMore, setHasMore] = React.useState(false); // drives the "load earlier" hint
+  const agent = agents.find((a) => a.key === conv.agent_key);
+  const currentProfileId = conv.llm_profile_id ?? null;
+  const side = useSideQuestions(blueChatApi.sideQuestionBase(conv.id));
+
+  async function changeProfile(id: number | null) {
+    try {
+      await blueChatApi.updateConversationProfile(conv.id, id);
+      onConvUpdated();
+    } catch (e) {
+      toast.error(t("toast.switchLlmFailed", { msg: (e as Error).message }));
+    }
+  }
+
+  // conversation-scoped detail fetcher for the reused Transcript renderer.
+  const fetchDetail = React.useCallback((seq: number) => blueChatApi.conversationMsgDetail(conv.id, seq), [conv.id]);
+
+  // seq of the most-recent TodoWrite tool call (for the Todo popover); null if none.
+  const latestTodoSeq = React.useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const a = messages[i];
+      if (a.kind === "tool_use" && a.tool === "TodoWrite") return a.seq;
+    }
+    return null;
+  }, [messages]);
+
+  // reset + load whenever the selected conversation changes. Load only the LATEST
+  // page on open — a long thread's final answer sits at the very end, so the newest
+  // page shows it immediately (issue #3: opening/refresh used to load the oldest
+  // page, so the completed result was missing until another message advanced the
+  // cursor). Older history streams in on scroll-up (loadEarlier below).
   React.useEffect(() => {
-    let active = true;
     cursorRef.current = 0;
     earliestRef.current = 0;
-    setMessages([]);
-    setLoaded(false);
-    setLoadError("");
+    hasMoreRef.current = false;
     setHasMore(false);
-    setRunning(!!conversation.running);
-    wasRunningRef.current = !!conversation.running;
-    blueChatApi.history(conversation.id, 0, HISTORY_PAGE).then(
-      (page) => {
-        if (!active) return;
-        setMessages(page.items);
-        const lastUser = [...page.items].reverse().find((item) => item.kind === "user");
-        const linkedCase = lastUser?.metadata?.blue_case;
-        setAttachedCase(linkedCase ? { id: linkedCase.id, title: linkedCase.title } : null);
-        cursorRef.current = page.cursor;
-        earliestRef.current = page.items[0]?.seq ?? 0;
-        setHasMore(!!page.hasMore);
-        setRunning(page.running);
-        wasRunningRef.current = page.running;
-        setLoaded(true);
-      },
-      (cause) => {
-        if (!active) return;
-        setLoadError(cause instanceof Error ? cause.message : copy.loadFailed);
-        setLoaded(true);
-      },
-    );
+    setMessages([]);
+    setHistoryLoaded(false);
+    setRunning(false);
+    let live = true;
+    api
+      .conversationHistory(conv.id, 0, HISTORY_PAGE)
+      .then((r) => {
+        if (!live) return;
+        setMessages((current) => mergeActivities(r.items, current));
+        cursorRef.current = Math.max(cursorRef.current, r.cursor);
+        earliestRef.current = r.items.length ? r.items[0].seq : 0;
+        hasMoreRef.current = r.hasMore;
+        setHasMore(r.hasMore);
+        setRunning((current) => current || r.running);
+        setHistoryLoaded(true);
+      })
+      .catch(() => {
+        // A source link can retry history through its locator; ordinary chats
+        // retain the existing usable empty state on a transient failure.
+        if (live) setHistoryLoaded(true);
+      });
     return () => {
-      active = false;
+      live = false;
     };
-  }, [conversation.id, copy.loadFailed]);
+  }, [conv.id]);
 
+  // A trigger or another tab may start a turn while this conversation is open.
+  // A false list snapshot must not stop the tail before its final messages load.
   React.useEffect(() => {
-    if (conversation.running) {
-      wasRunningRef.current = true;
-      setRunning(true);
-    }
-  }, [conversation.running]);
+    if (conv.running) setRunning(true);
+  }, [conv.running]);
 
-  // Poll the scoped transcript even when idle so another tab's turns appear here.
+  // poll while a turn is running: pull new steps after the cursor.
   React.useEffect(() => {
-    if (!loaded) return;
-    let active = true;
+    if (!running) return;
+    let live = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
+      let keepPolling = true;
       try {
-        const page = await blueChatApi.messagesSince(conversation.id, cursorRef.current);
-        if (!active) return;
-        if (page.items.length) setMessages((current) => mergeActivities(current, page.items));
-        cursorRef.current = Math.max(cursorRef.current, page.cursor);
-        if (wasRunningRef.current && !page.running) onUpdated();
-        wasRunningRef.current = page.running;
-        setRunning(page.running);
+        const r = await blueChatApi.conversationMessages(conv.id, cursorRef.current);
+        if (!live) return;
+        if (r.items.length) {
+          setMessages((prev) => mergeActivities(prev, r.items));
+        }
+        cursorRef.current = Math.max(cursorRef.current, r.cursor);
+        keepPolling = r.running;
+        setRunning(r.running);
+        if (!r.running) onTitleMaybeChanged(); // first-turn auto-title landed
       } catch {
-        // A temporary network error leaves the transcript intact; the next poll retries.
+        /* transient — keep polling */
       } finally {
-        if (active) timer = setTimeout(() => void tick(), running ? 1000 : 2500);
+        // Slow responses must not overlap another poll with the same cursor.
+        if (live && keepPolling) timer = setTimeout(() => void tick(), 1000);
       }
     };
     void tick();
     return () => {
-      active = false;
+      live = false;
       clearTimeout(timer);
     };
-  }, [conversation.id, loaded, onUpdated, running]);
+  }, [running, conv.id, onTitleMaybeChanged]);
 
-  React.useEffect(() => {
-    const area = viewport();
-    if (!area) return;
-    const onScroll = () => {
-      atBottomRef.current = area.scrollTop + area.clientHeight >= area.scrollHeight - 80;
-      if (area.scrollTop < 80) loadEarlierRef.current();
-    };
-    area.addEventListener("scroll", onScroll, { passive: true });
-    return () => area.removeEventListener("scroll", onScroll);
-  }, [viewport]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new transcript rows intentionally trigger bottom anchoring.
-  React.useLayoutEffect(() => {
-    if (!atBottomRef.current) return;
-    const area = viewport();
-    if (area) area.scrollTop = area.scrollHeight;
-  }, [messages, viewport]);
-
-  const fetchDetail = React.useCallback(
-    (seq: number) => blueChatApi.messageDetail(conversation.id, seq),
-    [conversation.id],
+  const loadFocusPage = React.useCallback(
+    (before: number) => blueChatApi.conversationHistory(conv.id, before, HISTORY_PAGE),
+    [conv.id],
+  );
+  const mergeFocusPage = React.useCallback((page: { items: Activity[]; hasMore: boolean }) => {
+    setMessages((prev) => mergeActivities(page.items, prev));
+    earliestRef.current = page.items[0]?.seq ?? earliestRef.current;
+    hasMoreRef.current = page.hasMore;
+    setHasMore(page.hasMore);
+  }, []);
+  const focusHistory = useApprovalHistory(
+    approvalFocus.state?.source,
+    historyLoaded,
+    messages,
+    loadFocusPage,
+    mergeFocusPage,
   );
 
-  const tokenTotal = React.useMemo(() => {
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let cacheReadTokens = 0;
-    let turns = 0;
-    for (const item of messages) {
-      if (item.kind !== "result") continue;
-      turns++;
-      inputTokens += item.input_tokens ?? 0;
-      outputTokens += item.output_tokens ?? 0;
-      cacheReadTokens += item.cache_read_tokens ?? 0;
-    }
-    return { inputTokens, outputTokens, cacheReadTokens, turns };
-  }, [messages]);
-
-  async function pickFiles(files: File[]) {
-    try {
-      const incoming = await readBlueChatAttachments(files, attachments);
-      setAttachments((current) => [...current, ...incoming]);
-    } catch (cause) {
-      toast.error(cause instanceof Error && cause.message === "attachment limit" ? copy.attachmentLimit : copy.attachmentInvalid);
-    }
-  }
-
-  async function loadEarlier() {
-    if (loadingMoreRef.current || !hasMore || !earliestRef.current) return;
+  // ---- transcript auto-scroll (open → bottom; stick to bottom unless scrolled up) ----
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
+  const atBottomRef = React.useRef(true);
+  const viewport = React.useCallback(
+    () => (contentRef.current?.closest('[data-slot="scroll-area-viewport"]') as HTMLElement | null) ?? null,
+    [],
+  );
+  // Scroll-up loads one older page and prepends it, preserving the visual position
+  // so the view doesn't jump (record height/offset before, restore the delta after).
+  const loadEarlier = React.useCallback(async () => {
+    if (loadingMoreRef.current || !hasMoreRef.current) return;
+    const vp = viewport();
+    if (!vp) return;
     loadingMoreRef.current = true;
-    setLoadingMore(true);
-    const area = viewport();
-    const previousHeight = area?.scrollHeight ?? 0;
-    const previousTop = area?.scrollTop ?? 0;
+    const prevH = vp.scrollHeight;
+    const prevTop = vp.scrollTop;
     try {
-      const page = await blueChatApi.history(conversation.id, earliestRef.current, HISTORY_PAGE);
-      setMessages((current) => mergeActivities(page.items, current));
-      earliestRef.current = page.items[0]?.seq ?? earliestRef.current;
-      setHasMore(!!page.hasMore);
-      atBottomRef.current = false;
+      const r = await blueChatApi.conversationHistory(conv.id, earliestRef.current, HISTORY_PAGE);
+      if (r.items.length) {
+        setMessages((prev) => mergeActivities(r.items, prev));
+        earliestRef.current = r.items[0].seq;
+      }
+      hasMoreRef.current = r.hasMore;
+      setHasMore(r.hasMore);
       requestAnimationFrame(() => {
-        const current = viewport();
-        if (current) current.scrollTop = previousTop + current.scrollHeight - previousHeight;
+        const v = viewport();
+        if (v) v.scrollTop = prevTop + (v.scrollHeight - prevH);
       });
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : copy.loadFailed);
+    } catch {
+      /* transient — a later scroll retries */
     } finally {
       loadingMoreRef.current = false;
-      setLoadingMore(false);
+    }
+  }, [conv.id, viewport]);
+  React.useEffect(() => {
+    const vp = viewport();
+    if (!vp) return;
+    const onScroll = () => {
+      if (approvalFocus.state && !focusHistory.ready) return;
+      atBottomRef.current = vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 60;
+      if (vp.scrollTop <= 80) void loadEarlier(); // near top → pull an older page
+    };
+    vp.addEventListener("scroll", onScroll, { passive: true });
+    return () => vp.removeEventListener("scroll", onScroll);
+  }, [viewport, loadEarlier, approvalFocus.state, focusHistory.ready]);
+  // open/switch a conversation → jump to the latest (bottom)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: changing conversations intentionally retriggers the scroll reset.
+  React.useLayoutEffect(() => {
+    const vp = viewport();
+    if (vp) {
+      vp.scrollTop = vp.scrollHeight;
+      atBottomRef.current = true;
+    }
+  }, [conv.id, viewport]);
+  // new activity → stick to bottom only if the user is already pinned there
+  // biome-ignore lint/correctness/useExhaustiveDependencies: message and running changes intentionally retrigger bottom anchoring.
+  React.useLayoutEffect(() => {
+    if (approvalFocus.state || !atBottomRef.current) return;
+    const vp = viewport();
+    if (vp) vp.scrollTop = vp.scrollHeight;
+  }, [messages, running, viewport, approvalFocus.state]);
+
+  // Per-conversation token total, live — same accounting as the main-agent
+  // console: completed runs' `result` sum + the in-progress run's latest `usage`.
+  const tokenTotal = React.useMemo(() => {
+    let i = 0,
+      o = 0,
+      cr = 0;
+    let li = 0,
+      lo = 0,
+      lcr = 0;
+    let turns = 0; // 에이전트 반복 횟수 = 모델 호출 횟수(usage 종류 1건당 1회)
+    for (const a of messages) {
+      if (a.kind === "result") {
+        i += a.input_tokens ?? 0;
+        o += a.output_tokens ?? 0;
+        cr += a.cache_read_tokens ?? 0;
+        li = lo = lcr = 0;
+      } else if (a.kind === "usage") {
+        turns += 1;
+        li = a.input_tokens ?? 0;
+        lo = a.output_tokens ?? 0;
+        lcr = a.cache_read_tokens ?? 0;
+      }
+    }
+    const I = i + li,
+      O = o + lo,
+      CR = cr + lcr;
+    return { i: I, o: O, cr: CR, turns, any: I + O + CR > 0 };
+  }, [messages]);
+
+  // pickFiles uploads into this conversation's session dir (sessions/conv-<id>/
+  // uploads/) and queues the returned metadata to send with the next message.
+  async function pickFiles(files: File[]) {
+    if (files.length === 0) return;
+    setUploading(true);
+    try {
+      const r = await blueChatApi.chatUpload(conv.id, files);
+      setAttachments((prev) => [...prev, ...r.attachments]);
+    } catch (e) {
+      toast.error(t("toast.uploadFailed", { msg: (e as Error).message }));
+    } finally {
+      setUploading(false);
     }
   }
-  loadEarlierRef.current = () => void loadEarlier();
 
   async function send() {
-    const message = input.trim();
-    if (side.handleCommand(message, () => setInput(""))) return;
-    const selectedFiles = attachments;
-    if ((!message && selectedFiles.length === 0) || busy || running) return;
-    const eventIDs = parseBlueEvidenceIDs(eventIDsInput);
-    const alertIDs = parseBlueEvidenceIDs(alertIDsInput);
-    if (attachedCase && (eventIDs === null || alertIDs === null)) {
-      toast.error(copy.evidenceIDsInvalid);
-      return;
-    }
+    const msg = input.trim();
+    const atts = attachments;
+    if (side.handleCommand(msg, () => setInput(""))) return;
+    if ((!msg && atts.length === 0) || sending || running) return;
+    setSending(true);
     setInput("");
     setAttachments([]);
-    setBusy(true);
     try {
-      await blueChatApi.send(
-        conversation.id,
-        message,
-        attachedCase?.id,
-        attachedCase ? { event_ids: eventIDs ?? [], alert_ids: alertIDs ?? [] } : undefined,
-        selectedFiles,
-      );
-      wasRunningRef.current = true;
+      await blueChatApi.sendConversationMessage(conv.id, msg, atts.length ? atts : undefined);
+      // The live loop pulls the persisted human turn immediately. Sharing that
+      // fetch avoids racing a separate post-send request against the poller.
       setRunning(true);
-      onUpdated();
-    } catch (cause) {
-      setInput(message);
-      setAttachments(selectedFiles);
-      toast.error(cause instanceof Error ? cause.message : copy.sendFailed);
+    } catch (e) {
+      toast.error(t("toast.sendFailed", { msg: (e as Error).message }));
+      setInput(msg); // restore so the user doesn't lose their text
+      setAttachments(atts); // and their attachments
     } finally {
-      setBusy(false);
+      setSending(false);
     }
   }
 
+  // stop aborts the in-flight run for this conversation. running flips to false on
+  // the next 1s poll once the backend unwinds the agent; the trigger queue is not
+  // affected — the agent's next queued fire still starts.
   async function stop() {
-    if (busy) return;
-    setBusy(true);
+    if (stopping) return;
+    setStopping(true);
     try {
-      await blueChatApi.stop(conversation.id);
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : copy.stopFailed);
+      await blueChatApi.stopConversation(conv.id);
+    } catch (e) {
+      toast.error(t("toast.stopFailed", { msg: (e as Error).message }));
     } finally {
-      setBusy(false);
-    }
-  }
-
-  async function changeProfile(id: number | null) {
-    setProfileBusy(true);
-    try {
-      await blueChatApi.updateProfile(conversation.id, id);
-      onUpdated();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : copy.saveFailed);
-    } finally {
-      setProfileBusy(false);
+      setStopping(false);
     }
   }
 
   return (
-    <SideQuestionWorkspace side={side} label={copy.analyst} composerLayout="inline">
+    <SideQuestionWorkspace side={side} label={agent?.name ?? conv.agent_key} composerLayout="inline">
+      {/* header: which agent + live + token meta */}
       <div className="flex min-w-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">
-        <Bot className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 max-w-48 truncate text-sm font-medium">{copy.analyst}</span>
-        <span className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:inline">
-          {conversation.agent_key}
-        </span>
-        <span className="min-w-0 truncate text-xs text-muted-foreground">{copy.description}</span>
-        {running && (
-          <span
-            className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400"
-            role="status"
-          >
-            <span className="size-1 animate-pulse rounded-full bg-blue-500" />
-            {t("live")}
-          </span>
+        <Bot className="text-muted-foreground size-4 shrink-0" />
+        <span className="min-w-0 max-w-48 truncate text-sm font-medium">{agent?.name ?? conv.agent_key}</span>
+        <span className="text-muted-foreground hidden shrink-0 font-mono text-xs sm:inline">{conv.agent_key}</span>
+        {agent && !agent.builtin && (
+          <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">
+            {t("custom")}
+          </Badge>
         )}
+        {agent?.description && (
+          <span className="text-muted-foreground min-w-0 truncate text-xs">{agent.description}</span>
+        )}
+        {running && <LiveBadge />}
         <SideQuestionButton side={side} />
-        <div className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-xs text-muted-foreground max-sm:w-full max-sm:flex-wrap">
+        <div className="text-muted-foreground ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-xs max-sm:w-full max-sm:flex-wrap">
           {tokenTotal.turns > 0 && (
             <span title={t("turnsTooltip")} className="tabular-nums">
               {t("turnsCount", { turns: tokenTotal.turns })}
             </span>
           )}
-          {tokenTotal.inputTokens + tokenTotal.outputTokens + tokenTotal.cacheReadTokens > 0 && (
+          {tokenTotal.any && (
             <span title="input / cache(read) / output tokens" className="min-w-0 truncate tabular-nums">
-              input {formatTokens(tokenTotal.inputTokens)} · cache {formatTokens(tokenTotal.cacheReadTokens)} · output {formatTokens(tokenTotal.outputTokens)}
+              input {fmtTokens(tokenTotal.i)} · cache {fmtTokens(tokenTotal.cr)} · output {fmtTokens(tokenTotal.o)}
             </span>
           )}
         </div>
       </div>
+
+      <ApprovalExecutionFocus focus={approvalFocus} history={focusHistory} />
+
+      {/* messages */}
       <ScrollArea type="auto" className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
-        <div ref={contentRef} className="min-w-0 max-w-full px-4 py-3">
-          {loadError && (
-            <BlueError message={loadError} retry={() => window.location.reload()} retryLabel={copy.refresh} />
-          )}
-          {!loaded && <p className="text-center text-sm text-muted-foreground">{copy.loading}</p>}
-          {hasMore && (
-            <div className="pb-2 text-center text-[11px] text-muted-foreground/70">
-              {loadingMore ? copy.loading : t("loadEarlierHint")}
+        <div className="min-w-0 max-w-full px-4 py-3" ref={contentRef}>
+          {messages.length === 0 && !running ? (
+            <div className="text-muted-foreground py-10 text-center text-sm">
+              {t("emptyStart", { agent: agent?.name ?? conv.agent_key })}
             </div>
+          ) : (
+            <>
+              {hasMore && (
+                <div className="text-muted-foreground/70 pb-2 text-center text-[11px]">{t("loadEarlierHint")}</div>
+              )}
+              <Transcript
+                activity={messages}
+                live={running}
+                chat
+                fetchDetail={fetchDetail}
+                focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
+              />
+            </>
           )}
-          {loaded && messages.length === 0 && !loadError && (
-            <p className="py-10 text-center text-sm text-muted-foreground">{copy.emptyHint}</p>
-          )}
-          <Transcript activity={messages} live={running} chat fetchDetail={fetchDetail} />
         </div>
       </ScrollArea>
+
       <Composer
         value={input}
         onChange={setInput}
-        onSend={() => void send()}
-        onStop={() => void stop()}
-        busy={busy}
-        running={running}
+        onSend={send}
+        disabled={running || sending}
         allowBtw
+        placeholder={running ? t("composer.placeholderRunning") : t("composer.placeholder")}
+        running={running}
+        onStop={stop}
+        stopDisabled={stopping}
         attachments={attachments}
-        onPickFiles={(files) => void pickFiles(files)}
-        onRemoveAttachment={(index) => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
-        evidenceSlot={
-          <div className="space-y-2">
-            <CaseEvidencePicker
-              selected={attachedCase}
-              onChange={(item) => {
-                setAttachedCase(item);
-                setEventIDsInput("");
-                setAlertIDsInput("");
-              }}
-              disabled={busy || running}
-            />
-            <EvidenceIDInputs
-              caseSelected={attachedCase !== null}
-              eventIDs={eventIDsInput}
-              alertIDs={alertIDsInput}
-              onEventIDsChange={setEventIDsInput}
-              onAlertIDsChange={setAlertIDsInput}
-              disabled={busy || running}
-            />
-          </div>
-        }
+        onPickFiles={pickFiles}
+        onRemoveAttachment={(path) => setAttachments((p) => p.filter((x) => x.path !== path))}
+        uploading={uploading}
       />
-      <ModelPicker
+      <LLMProfileRow
         profiles={profiles}
-        selected={conversation.llm_profile_id ?? null}
-        onChange={(id) => void changeProfile(id)}
-        disabled={profileBusy || running}
+        selected={currentProfileId}
+        onChange={changeProfile}
+        disabled={running || sending}
+        rightSlot={<TodoPopover seq={latestTodoSeq} fetchDetail={fetchDetail} />}
       />
     </SideQuestionWorkspace>
   );
 }
 
-function DraftView({
-  profiles,
-  onStarted,
-}: {
-  profiles: LLMProfile[];
-  onStarted: (conversation: Conversation) => void;
-}) {
-  const copy = useBlueChatCopy();
-  const t = useTranslations("chat");
-  const [input, setInput] = React.useState("");
-  const [attachments, setAttachments] = React.useState<BlueChatAttachment[]>([]);
-  const [attachedCase, setAttachedCase] = React.useState<CaseSelection | null>(null);
-  const [eventIDsInput, setEventIDsInput] = React.useState("");
-  const [alertIDsInput, setAlertIDsInput] = React.useState("");
-  const [profileID, setProfileID] = React.useState<number | null>(null);
-  const [busy, setBusy] = React.useState(false);
-  async function pickFiles(files: File[]) {
-    try {
-      const incoming = await readBlueChatAttachments(files, attachments);
-      setAttachments((current) => [...current, ...incoming]);
-    } catch (cause) {
-      toast.error(cause instanceof Error && cause.message === "attachment limit" ? copy.attachmentLimit : copy.attachmentInvalid);
-    }
-  }
-  async function send() {
-    const message = input.trim();
-    if ((!message && attachments.length === 0) || busy) return;
-    const eventIDs = parseBlueEvidenceIDs(eventIDsInput);
-    const alertIDs = parseBlueEvidenceIDs(alertIDsInput);
-    if (attachedCase && (eventIDs === null || alertIDs === null)) {
-      toast.error(copy.evidenceIDsInvalid);
-      return;
-    }
-    setBusy(true);
-    try {
-      const conversation = await blueChatApi.createConversation("", profileID);
-      await blueChatApi.send(
-        conversation.id,
-        message,
-        attachedCase?.id,
-        attachedCase ? { event_ids: eventIDs ?? [], alert_ids: alertIDs ?? [] } : undefined,
-        attachments,
-      );
-      setInput("");
-      setAttachments([]);
-      onStarted({ ...conversation, running: true });
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : copy.sendFailed);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4 text-center">
-        <div className="flex size-12 items-center justify-center rounded-full bg-primary/10">
-          <Bot className="size-6 text-primary" />
-        </div>
-        <div className="text-sm font-medium">{copy.emptyTitle}</div>
-        <p className="max-w-md text-xs text-muted-foreground">{copy.description}</p>
-      </div>
-      <Composer
-        value={input}
-        onChange={setInput}
-        onSend={() => void send()}
-        busy={busy}
-        running={false}
-        attachments={attachments}
-        onPickFiles={(files) => void pickFiles(files)}
-        onRemoveAttachment={(index) => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))}
-        evidenceSlot={
-          <div className="space-y-2">
-            <CaseEvidencePicker
-              selected={attachedCase}
-              onChange={(item) => {
-                setAttachedCase(item);
-                setEventIDsInput("");
-                setAlertIDsInput("");
-              }}
-              disabled={busy}
-            />
-            <EvidenceIDInputs
-              caseSelected={attachedCase !== null}
-              eventIDs={eventIDsInput}
-              alertIDs={alertIDsInput}
-              onEventIDsChange={setEventIDsInput}
-              onAlertIDsChange={setAlertIDsInput}
-              disabled={busy}
-            />
-          </div>
-        }
-        leftSlot={
-          <Select value="blue_analyst" onValueChange={() => {}}>
-            <SelectTrigger className="w-full sm:w-40" aria-label={t("agentPicker.placeholder")}>
-              <SelectValue placeholder={t("agentPicker.placeholder")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="blue_analyst">
-                  <span className="flex items-center gap-2"><Bot className="size-3.5" />{copy.analyst}</span>
-                </SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        }
-      />
-      <ModelPicker profiles={profiles} selected={profileID} onChange={setProfileID} disabled={busy} />
-    </div>
-  );
-}
-
-function ConversationItem({
-  conversation,
+// ConversationItem is one row in the left rail: title, agent subtitle, inline
+// rename, pin marker, and a compact action menu. Rows nested under an agent
+// group drop the agent subtitle (showAgent=false) — the header already says it.
+const ConversationItem = React.memo(function ConversationItem({
+  conv,
+  agent,
+  showAgent = true,
   active,
-  dateLocale,
+  renaming,
+  renameText,
+  onSelect,
+  onStartRename,
+  onRenameText,
+  onCommitRename,
+  onCancelRename,
+  onTogglePinned,
+  onDelete,
   selectionMode,
   selectedForDelete,
-  onSelect,
-  onRename,
-  onPin,
-  onDelete,
   onSelectedForDeleteChange,
 }: {
-  conversation: Conversation;
+  conv: Conversation;
+  agent?: Agent;
+  showAgent?: boolean;
   active: boolean;
-  dateLocale: string;
+  renaming: boolean;
+  renameText: string;
+  onSelect: (id: number) => void;
+  onStartRename: (conversation: Conversation) => void;
+  onRenameText: (v: string) => void;
+  onCommitRename: (id: number, title: string) => void;
+  onCancelRename: () => void;
+  onTogglePinned: (conversation: Conversation) => void;
+  onDelete: (id: number) => void;
   selectionMode: boolean;
   selectedForDelete: boolean;
-  onSelect: (id: number) => void;
-  onRename: (conversation: Conversation, title: string) => Promise<void>;
-  onPin: (conversation: Conversation) => void;
-  onDelete: (conversation: Conversation) => void;
   onSelectedForDeleteChange: (id: number, checked: boolean) => void;
 }) {
-  const copy = useBlueChatCopy();
   const t = useTranslations("chat");
-  const [renaming, setRenaming] = React.useState(false);
-  const [renameText, setRenameText] = React.useState("");
-  const cancelRenameRef = React.useRef(false);
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
   const renameInputRef = React.useRef<HTMLInputElement>(null);
+  const cancelRenameRef = React.useRef(false);
+  const pinned = conversationIsPinned(conv);
 
   React.useEffect(() => {
     if (!renaming) return;
+    cancelRenameRef.current = false;
     renameInputRef.current?.focus();
     renameInputRef.current?.select();
   }, [renaming]);
-
-  function startRename() {
-    cancelRenameRef.current = false;
-    setRenameText(conversation.title);
-    setRenaming(true);
-  }
-
-  function commitRename() {
-    if (cancelRenameRef.current) return;
-    const title = renameText.trim();
-    setRenaming(false);
-    if (title && title !== conversation.title) void onRename(conversation, title);
-  }
 
   return (
     <div
@@ -1008,58 +937,64 @@ function ConversationItem({
       {selectionMode && (
         <Checkbox
           checked={selectedForDelete}
-          onCheckedChange={(checked) => onSelectedForDeleteChange(conversation.id, checked === true)}
-          aria-label={t("item.selectAria", { title: conversation.title || copy.newConversation })}
+          onCheckedChange={(checked) => onSelectedForDeleteChange(conv.id, checked === true)}
+          aria-label={t("item.selectAria", { title: conv.title || t("untitledConversation") })}
           className="ml-1 shrink-0"
         />
       )}
       {renaming ? (
         <input
           ref={renameInputRef}
-          aria-label={copy.renameTitle}
           value={renameText}
-          onChange={(event) => setRenameText(event.target.value)}
-          onBlur={commitRename}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") event.currentTarget.blur();
-            if (event.key === "Escape") {
-              event.preventDefault();
+          onChange={(e) => onRenameText(e.target.value)}
+          onBlur={() => {
+            if (!cancelRenameRef.current) onCommitRename(conv.id, renameText);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") onCommitRename(conv.id, renameText);
+            if (e.key === "Escape") {
+              e.preventDefault();
               cancelRenameRef.current = true;
-              setRenaming(false);
+              onCancelRename();
             }
           }}
-          maxLength={240}
-          className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-sm"
+          className="border-input bg-background min-w-0 flex-1 rounded-md border px-2 py-1 text-sm"
         />
       ) : (
         <button
           type="button"
-          onClick={() => onSelect(conversation.id)}
-          onDoubleClick={startRename}
+          onClick={() => onSelect(conv.id)}
+          onDoubleClick={() => onStartRename(conv)}
           title={t("item.renameHint")}
           className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left"
-          aria-current={active ? "page" : undefined}
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            {pinned(conversation) && <Pin className="size-3 shrink-0 text-primary" aria-label={t("item.pinnedAria")} />}
-            <span className="truncate text-sm">{conversation.title || copy.newConversation}</span>
-            {conversation.running && (
+            {pinned && <PinIcon className="text-primary size-3 shrink-0" aria-label={t("item.pinnedAria")} />}
+            <div className="truncate text-sm">{conv.title || t("untitledConversation")}</div>
+            {conv.running ? (
               <Badge variant="secondary" className="shrink-0 gap-1" title={t("item.runningTooltip")}>
                 <Spinner className="size-3" aria-hidden="true" />
                 {t("running")}
               </Badge>
-            )}
+            ) : null}
           </div>
-          <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+          <div className="text-muted-foreground flex min-w-0 items-center gap-1 text-[11px]">
+            {showAgent && (
+              <>
+                <Bot className="size-3 shrink-0" />
+                <span className="min-w-0 truncate">{agent?.name ?? conv.agent_key}</span>
+                <span className="shrink-0">·</span>
+              </>
+            )}
             <span className="shrink-0">
-              {new Date(conversation.created_at).toLocaleDateString(dateLocale, {
+              {new Date(conv.created_at).toLocaleDateString("ko-KR", {
                 month: "numeric",
                 day: "numeric",
                 hour: "2-digit",
                 minute: "2-digit",
               })}
             </span>
-            <span className="shrink-0 opacity-60">#{conversation.id}</span>
+            <span className="shrink-0 opacity-60">#{conv.id}</span>
           </div>
         </button>
       )}
@@ -1068,139 +1003,302 @@ function ConversationItem({
           <Button
             variant="ghost"
             size="icon-sm"
-            className="shrink-0 text-muted-foreground"
-            aria-label={t("item.manageAria", { title: conversation.title || copy.newConversation })}
+            className="text-muted-foreground shrink-0"
+            aria-label={t("item.manageAria", { title: conv.title || t("untitledConversation") })}
           >
-            <MoreHorizontal />
+            <MoreHorizontalIcon />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={startRename}>
-            <Pencil /> {copy.rename}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => onPin(conversation)}>
-            {pinned(conversation) ? <PinOff /> : <Pin />}
-            {pinned(conversation) ? copy.unpin : copy.pin}
-          </DropdownMenuItem>
+          <DropdownMenuGroup>
+            <DropdownMenuItem onSelect={() => onStartRename(conv)}>
+              <PencilIcon />
+              {t("item.rename")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onTogglePinned(conv)}>
+              {pinned ? <PinOffIcon /> : <PinIcon />}
+              {pinned ? t("item.unpin") : t("item.pin")}
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => onDelete(conversation)}>
-            <Trash2 /> {copy.delete}
-          </DropdownMenuItem>
+          <DropdownMenuGroup>
+            <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+              <Trash2Icon />
+              {t("item.delete")}
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("item.deleteTitle", { title: conv.title || t("untitledConversation") })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>{t("item.deleteDesc")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("item.cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => onDelete(conv.id)}>{t("item.delete")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
+  );
+});
+
+// AgentGroupHeader is the sticky, clickable divider above one agent's rows:
+// collapse chevron, agent name, a running marker, and the row count.
+function AgentGroupHeader({
+  group,
+  collapsed,
+  hasActive,
+  onToggle,
+}: {
+  group: AgentGroup;
+  collapsed: boolean;
+  hasActive: boolean;
+  onToggle: (key: string) => void;
+}) {
+  const t = useTranslations("chat");
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(group.key)}
+      aria-expanded={!collapsed}
+      title={collapsed ? t("group.expand", { name: group.name }) : t("group.collapse", { name: group.name })}
+      className={cn(
+        "sticky top-0 z-10 flex min-w-0 items-center gap-1.5 rounded-md bg-card px-1.5 py-1 text-left font-medium text-[11px] transition-colors hover:bg-accent/50",
+        collapsed && hasActive ? "text-foreground" : "text-muted-foreground",
+      )}
+    >
+      <ChevronRightIcon className={cn("size-3 shrink-0 transition-transform", !collapsed && "rotate-90")} />
+      <Bot className="size-3 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{group.name}</span>
+      {collapsed && hasActive && (
+        <span className="size-1.5 shrink-0 rounded-full bg-primary" title={t("group.activeInside")} />
+      )}
+      {group.runningCount > 0 && (
+        <Spinner className="size-3 shrink-0" aria-label={t("group.runningAria", { count: group.runningCount })} />
+      )}
+      <span className="shrink-0 tabular-nums opacity-60">{group.conversations.length}</span>
+    </button>
   );
 }
 
-export default function BlueChatPage() {
-  const copy = useBlueChatCopy();
+export default function ChatPage() {
   const t = useTranslations("chat");
-  const locale = useActiveLocale();
-  const [conversations, setConversations] = React.useState<Conversation[]>([]);
+  const [agents, setAgents] = React.useState<Agent[]>([]);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
-  const [selectedID, setSelectedID] = React.useState<number | null>(null);
-  const [loaded, setLoaded] = React.useState(false);
-  const [error, setError] = React.useState("");
+  const [convs, setConvs] = React.useState<Conversation[]>([]);
   const [agentFilter, setAgentFilter] = React.useState<string | null>(null);
-  const [deleting, setDeleting] = React.useState<Conversation | null>(null);
-  const [actionBusy, setActionBusy] = React.useState(false);
-  const [selectionMode, setSelectionMode] = React.useState(false);
+  const [selectedId, setSelectedId] = React.useState<number | null>(null);
+  const [sourceRequested, setSourceRequested] = React.useState(false);
+  const [convsLoaded, setConvsLoaded] = React.useState(false);
+  const selectConversation = React.useCallback(
+    (id: number | null) => {
+      if (id !== selectedId) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("approval");
+        setSourceRequested(false);
+        window.history.replaceState(null, "", url);
+      }
+      setSelectedId(id);
+    },
+    [selectedId],
+  );
+
+  const [renamingId, setRenamingId] = React.useState<number | null>(null);
+  const [renameText, setRenameText] = React.useState("");
   const [selectedConversationIds, setSelectedConversationIds] = React.useState<Set<number>>(() => new Set());
+  // selectionMode gates the multi-select UI: off by default (clean list, no
+  // checkboxes); the header "다중 선택" button turns it on, "완료" turns it off and
+  // clears the selection.
+  const [selectionMode, setSelectionMode] = React.useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = React.useState(false);
   const [bulkDeleting, setBulkDeleting] = React.useState(false);
   const [visibleConversationCount, setVisibleConversationCount] = React.useState(CONVERSATION_LIST_PAGE);
-  const [groupCollapsed, setGroupCollapsed] = React.useState(false);
-  const requestRef = React.useRef(0);
+  // Collapsed agent groups. Hydrated from localStorage after mount (not a lazy
+  // useState init) so the server and client render the same first pass.
+  const [collapsedAgents, setCollapsedAgents] = React.useState<Set<string>>(() => new Set());
+  // Pending text + uploaded attachments handed off from a draft that created a
+  // conversation via the paperclip, keyed by the new conversation id (consumed once
+  // by ChatView on mount; ids never repeat, so leftover entries are harmless).
+  const [pendingByConv, setPendingByConv] = React.useState<
+    Record<number, { input?: string; attachments?: ChatAttachment[] }>
+  >({});
 
-  const reload = React.useCallback(async () => {
-    const request = ++requestRef.current;
+  const conversationListSeq = React.useRef(0);
+  const reloadConvs = React.useCallback(async () => {
+    const seq = ++conversationListSeq.current;
     try {
       const items = await blueChatApi.conversations();
-      if (request !== requestRef.current) return;
-      setConversations(items);
-      setError("");
-    } catch (cause) {
-      if (request === requestRef.current) setError(cause instanceof Error ? cause.message : copy.loadFailed);
-    } finally {
-      if (request === requestRef.current) setLoaded(true);
+      if (seq === conversationListSeq.current) {
+        setConvs(items);
+        setConvsLoaded(true);
+      }
+    } catch {
+      // Preserve the selected transcript and list on a transient poll failure.
     }
-  }, [copy.loadFailed]);
-
+  }, []);
   React.useEffect(() => {
-    const id = Number(new URLSearchParams(window.location.search).get("c"));
-    if (Number.isSafeInteger(id) && id > 0) setSelectedID(id);
+    blueChatApi
+      .agents()
+      .then(setAgents)
+      .catch(() => {
+        /* Agent metadata is optional for rendering an existing conversation. */
+      });
     api
       .llmProfiles()
       .then(setProfiles)
       .catch(() => {
-        // Chat remains usable through an agent-bound or environment model.
+        /* The conversation remains usable without profile labels. */
       });
   }, []);
 
+  // One list poll supplies runtime state for all sidebar rows, including the
+  // unselected ones. Await completion so slow requests do not overlap.
   React.useEffect(() => {
-    let active = true;
+    let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
-      await reload();
-      if (active) timer = setTimeout(() => void tick(), 4000);
-    };
-    void tick();
+    async function poll() {
+      await reloadConvs();
+      if (!disposed) timer = setTimeout(() => void poll(), 2000);
+    }
+    void poll();
     return () => {
-      active = false;
-      requestRef.current++;
+      disposed = true;
+      conversationListSeq.current++;
       clearTimeout(timer);
     };
-  }, [reload]);
+  }, [reloadConvs]);
 
   React.useEffect(() => {
-    const url = new URL(window.location.href);
-    if (selectedID == null) url.searchParams.delete("c");
-    else url.searchParams.set("c", String(selectedID));
-    window.history.replaceState(null, "", url);
-  }, [selectedID]);
-
-  const selected = conversations.find((conversation) => conversation.id === selectedID) ?? null;
-  const filtered = conversations.filter((conversation) => agentFilter === null || conversation.agent_key === agentFilter);
-  const agentFilterOptions = Array.from(
-    conversations.reduce((groups, conversation) => {
-      groups.set(conversation.agent_key, (groups.get(conversation.agent_key) ?? 0) + 1);
-      return groups;
-    }, new Map<string, number>()),
-    ([key, count]) => ({ key, count }),
-  );
-  if (!agentFilterOptions.some((agent) => agent.key === "blue_analyst")) {
-    agentFilterOptions.unshift({ key: "blue_analyst", count: 0 });
-  }
-  const visible = filtered.slice(0, visibleConversationCount);
-  const pinnedConversations = visible.filter(pinned);
-  const recentConversations = visible.filter((conversation) => !pinned(conversation));
-  const selectedConversationCount = filtered.filter((conversation) =>
-    selectedConversationIds.has(conversation.id),
-  ).length;
-  const allConversationsSelected = filtered.length > 0 && selectedConversationCount === filtered.length;
-  const conversationHeaderChecked: boolean | "indeterminate" = allConversationsSelected
-    ? true
-    : selectedConversationCount > 0
-      ? "indeterminate"
-      : false;
-  const dateLocale = { ko: "ko-KR", zh: "zh-CN", es: "es-ES", en: "en-US" }[locale];
-
-  React.useEffect(() => {
-    const live = new Set(conversations.map((conversation) => conversation.id));
     setSelectedConversationIds((current) => {
       if (current.size === 0) return current;
+      const live = new Set(convs.map((conversation) => conversation.id));
       const next = new Set([...current].filter((id) => live.has(id)));
       return next.size === current.size ? current : next;
     });
-  }, [conversations]);
+  }, [convs]);
 
-  function toggleConversationSelected(id: number, checked: boolean) {
+  React.useEffect(() => {
+    const raw = getLocalStorageValue(COLLAPSED_AGENTS_KEY);
+    if (!raw) return;
+    try {
+      const keys = JSON.parse(raw);
+      if (Array.isArray(keys))
+        setCollapsedAgents(new Set(keys.filter((key): key is string => typeof key === "string")));
+    } catch {
+      // Corrupted entry → start with everything expanded.
+    }
+  }, []);
+
+  const toggleAgentCollapsed = React.useCallback((key: string) => {
+    setCollapsedAgents((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      setLocalStorageValue(COLLAPSED_AGENTS_KEY, JSON.stringify([...next]));
+      return next;
+    });
+  }, []);
+
+  // Restore the open conversation from the URL (?c=<id>) on mount, so a refresh
+  // returns to the same thread instead of the empty draft view. Runs after
+  // hydration (not a lazy useState init) to avoid a server/client mismatch.
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setSourceRequested(params.has("approval"));
+    const c = params.get("c");
+    const id = c ? Number(c) : NaN;
+    if (Number.isFinite(id)) setSelectedId(id);
+  }, []);
+  // Mirror the current selection into the URL (replaceState → no history spam). A
+  // selectedId with no matching conversation (e.g. a stale ?c=, or a just-created
+  // one before reloadConvs lands) simply renders the draft view — harmless — so we
+  // deliberately do NOT auto-clear it here (that raced new-conversation creation).
+  React.useEffect(() => {
+    const url = new URL(window.location.href);
+    if (selectedId != null) url.searchParams.set("c", String(selectedId));
+    else url.searchParams.delete("c");
+    window.history.replaceState(null, "", url);
+  }, [selectedId]);
+
+  const selected = React.useMemo(() => convs.find((c) => c.id === selectedId) ?? null, [convs, selectedId]);
+  const agentByKey = React.useMemo(() => new Map(agents.map((agent) => [agent.key, agent])), [agents]);
+  const filteredConversations = React.useMemo(
+    () => (agentFilter === null ? convs : convs.filter((conversation) => conversation.agent_key === agentFilter)),
+    [convs, agentFilter],
+  );
+  const visibleConversations = React.useMemo(
+    () => filteredConversations.slice(0, visibleConversationCount),
+    [filteredConversations, visibleConversationCount],
+  );
+  // Pinned rows stay a flat block above the groups (server order = pinned_at DESC);
+  // everything else is bucketed per agent, most-recently-active agent first.
+  const pinnedConversations = React.useMemo(
+    () => visibleConversations.filter(conversationIsPinned),
+    [visibleConversations],
+  );
+  const agentGroups = React.useMemo(
+    () =>
+      groupByAgent(
+        visibleConversations.filter((c) => !conversationIsPinned(c)),
+        agentByKey,
+      ),
+    [visibleConversations, agentByKey],
+  );
+  // conversation agents: custom agents + conversational built-ins (role=assistant,
+  // e.g. Auto / 침투 테스트). The orchestration built-ins (goals/planner/mainagent/worker)
+  // are task-specific and stay hidden from the chat page.
+  // The blue agent endpoint already returns only blue team conversational agents.
+  const chatAgents = agents;
+  const agentFilterOptions = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const conversation of convs) {
+      counts.set(conversation.agent_key, (counts.get(conversation.agent_key) ?? 0) + 1);
+    }
+    // Include historical sources even if their Agent has since been disabled or deleted.
+    const keys = new Set([...chatAgents.map((agent) => agent.key), ...counts.keys()]);
+    if (agentFilter !== null) keys.add(agentFilter);
+    return [...keys]
+      .map((key) => ({ key, name: agentByKey.get(key)?.name || key, count: counts.get(key) ?? 0 }))
+      .sort((a, b) => a.name.localeCompare(b.name, "ko"));
+  }, [convs, chatAgents, agentByKey, agentFilter]);
+  const conversationCountLabel =
+    agentFilter === null
+      ? t("totalCount", { count: convs.length })
+      : t("filteredCount", { shown: filteredConversations.length, total: convs.length });
+
+  function changeAgentFilter(key: string | null) {
+    setAgentFilter(key);
+    setVisibleConversationCount(CONVERSATION_LIST_PAGE);
+    setSelectedConversationIds(new Set());
+    setBulkDeleteOpen(false);
+    setRenamingId(null);
+  }
+
+  const selectedConversationCount = selectedConversationIds.size;
+  const allConversationsSelected =
+    filteredConversations.length > 0 && selectedConversationCount === filteredConversations.length;
+  const someConversationsSelected = selectedConversationCount > 0 && !allConversationsSelected;
+  let conversationHeaderChecked: boolean | "indeterminate" = false;
+  if (allConversationsSelected) conversationHeaderChecked = true;
+  else if (someConversationsSelected) conversationHeaderChecked = "indeterminate";
+
+  const toggleConversationSelected = React.useCallback((id: number, checked: boolean) => {
     setSelectedConversationIds((current) => {
       const next = new Set(current);
       if (checked) next.add(id);
       else next.delete(id);
       return next;
     });
+  }, []);
+
+  function toggleAllConversations(checked: boolean) {
+    setSelectedConversationIds(
+      checked ? new Set(filteredConversations.map((conversation) => conversation.id)) : new Set(),
+    );
   }
 
   function exitSelectionMode() {
@@ -1208,101 +1306,115 @@ export default function BlueChatPage() {
     setSelectedConversationIds(new Set());
   }
 
+  const del = React.useCallback(
+    async (id: number) => {
+      try {
+        await blueChatApi.deleteConversation(id);
+        setSelectedId((current) => (current === id ? null : current));
+        setSelectedConversationIds((current) => {
+          if (!current.has(id)) return current;
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
+        void reloadConvs();
+      } catch (e) {
+        toast.error(t("toast.deleteFailed", { msg: (e as Error).message }));
+      }
+    },
+    [reloadConvs, t],
+  );
+
   async function deleteSelectedConversations() {
-    const ids = filtered
-      .filter((conversation) => selectedConversationIds.has(conversation.id))
-      .map((conversation) => conversation.id);
+    const ids = [...selectedConversationIds];
     if (ids.length === 0 || bulkDeleting) return;
     setBulkDeleting(true);
     const deleted = new Set<number>();
-    const failed: number[] = [];
+    const failed: { id: number; error: string }[] = [];
     try {
-      for (const id of ids) {
-        try {
-          await blueChatApi.deleteConversation(id);
-          deleted.add(id);
-        } catch {
-          failed.push(id);
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const result = await blueChatApi.deleteConversations(ids.slice(offset, offset + 100));
+        for (const item of result.items) {
+          if (item.ok) deleted.add(item.id);
+          else failed.push({ id: item.id, error: item.error ?? t("conversationNotFound") });
         }
       }
-      if (selectedID != null && deleted.has(selectedID)) setSelectedID(null);
-      setSelectedConversationIds(new Set(failed));
+      if (deleted.has(selectedId ?? -1)) selectConversation(null);
+      setSelectedConversationIds((current) => {
+        const next = new Set(current);
+        for (const id of deleted) next.delete(id);
+        return next;
+      });
       if (deleted.size > 0) toast.success(t("bulkDeleted", { count: deleted.size }));
-      if (failed.length > 0)
-        toast.error(
-          t("bulkDeleteFailed", {
-            count: failed.length,
-            details: failed
-              .slice(0, 3)
-              .map((id) => `#${id}`)
-              .join(", "),
-          }),
-        );
-      else setSelectionMode(false);
+      if (failed.length > 0) {
+        const details = failed
+          .slice(0, 3)
+          .map((item) => t("bulkDeleteFailDetail", { id: item.id, error: item.error }))
+          .join(", ");
+        toast.error(t("bulkDeleteFailed", { count: failed.length, details }) + (failed.length > 3 ? t("andMore") : ""));
+      }
       setBulkDeleteOpen(false);
-      await reload();
+      // Fully successful → return to the clean list; keep selection mode on if
+      // some failed so the user can retry the remaining ones.
+      if (failed.length === 0) setSelectionMode(false);
+      void reloadConvs();
+    } catch (error) {
+      toast.error(t("bulkDeleteError", { msg: (error as Error).message }));
+      void reloadConvs();
     } finally {
       setBulkDeleting(false);
     }
   }
 
-  async function renameConversation(conversation: Conversation, title: string) {
-    try {
-      await blueChatApi.updateConversation(conversation.id, { title });
-      await reload();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : copy.saveFailed);
-    }
-  }
+  const togglePinned = React.useCallback(
+    async (conversation: Conversation) => {
+      const pinned = conversationIsPinned(conversation);
+      try {
+        await blueChatApi.pinConversation(conversation.id, !pinned);
+        void reloadConvs();
+      } catch (e) {
+        const msg = (e as Error).message;
+        toast.error(pinned ? t("toast.unpinFailed", { msg }) : t("toast.pinFailed", { msg }));
+      }
+    },
+    [reloadConvs, t],
+  );
 
-  async function togglePin(conversation: Conversation) {
-    try {
-      await blueChatApi.updateConversation(conversation.id, { pinned: !pinned(conversation) });
-      await reload();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : copy.saveFailed);
-    }
-  }
-
-  async function deleteConversation() {
-    if (!deleting) return;
-    setActionBusy(true);
-    try {
-      await blueChatApi.deleteConversation(deleting.id);
-      if (selectedID === deleting.id) setSelectedID(null);
-      setDeleting(null);
-      await reload();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : copy.deleteFailed);
-    } finally {
-      setActionBusy(false);
-    }
-  }
+  const startRename = React.useCallback((c: Conversation) => {
+    setRenamingId(c.id);
+    setRenameText(c.title || "");
+  }, []);
+  const commitRename = React.useCallback(
+    async (id: number, value: string) => {
+      const title = value.trim();
+      setRenamingId(null);
+      if (!title) return;
+      try {
+        await blueChatApi.renameConversation(id, title);
+        void reloadConvs();
+      } catch (e) {
+        toast.error(t("toast.renameFailed", { msg: (e as Error).message }));
+      }
+    },
+    [reloadConvs, t],
+  );
+  const cancelRename = React.useCallback(() => setRenamingId(null), []);
 
   return (
     <div
       data-content-padding="false"
       className="flex h-[calc(100svh-3rem)] min-w-0 flex-col overflow-hidden p-3 sm:p-4 md:h-[calc(100svh-4rem)] md:p-6"
     >
-      {error && (
-        <div className="mb-3">
-          <BlueError message={error} retry={() => void reload()} retryLabel={copy.refresh} />
-        </div>
-      )}
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,15rem)_minmax(0,1fr)] gap-3 md:grid-cols-[18rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4">
-        <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
+        {/* left: conversation list */}
+        <div className="bg-card flex flex-col overflow-hidden rounded-lg border">
           <div className="flex flex-col gap-2 border-b p-2">
-            <Button size="sm" className="w-full" onClick={() => setSelectedID(null)}>
-              <Plus /> {copy.newConversation}
+            <Button size="sm" className="w-full" onClick={() => selectConversation(null)}>
+              <PlusIcon /> {t("newConversation")}
             </Button>
             <Select
               value={agentFilter === null ? "all" : `agent:${agentFilter}`}
-              onValueChange={(value) => {
-                setAgentFilter(value === "all" ? null : value.slice(6));
-                setVisibleConversationCount(CONVERSATION_LIST_PAGE);
-                setSelectedConversationIds(new Set());
-                setBulkDeleteOpen(false);
-              }}
+              onValueChange={(value) => changeAgentFilter(value === "all" ? null : value.slice(6))}
               disabled={bulkDeleting}
             >
               <SelectTrigger size="sm" className="w-full min-w-0" aria-label={t("filterByAgentAria")}>
@@ -1314,31 +1426,25 @@ export default function BlueChatPage() {
                   <SelectItem value="all">{t("allAgents")}</SelectItem>
                   {agentFilterOptions.map((agent) => (
                     <SelectItem key={agent.key} value={`agent:${agent.key}`}>
-                      {t("agentOption", { name: agent.key === "blue_analyst" ? copy.analyst : agent.key, count: agent.count })}
+                      {t("agentOption", { name: agent.name, count: agent.count })}
                     </SelectItem>
                   ))}
                 </SelectGroup>
               </SelectContent>
             </Select>
-            {conversations.length > 0 &&
+            {convs.length > 0 &&
               (selectionMode ? (
                 <div className="flex items-center gap-2 px-1">
                   <Checkbox
                     checked={conversationHeaderChecked}
-                    onCheckedChange={(checked) =>
-                      setSelectedConversationIds(
-                        checked === true ? new Set(filtered.map((conversation) => conversation.id)) : new Set(),
-                      )
-                    }
+                    onCheckedChange={(checked) => toggleAllConversations(checked === true)}
                     aria-label={t("selectAllAria")}
-                    disabled={filtered.length === 0 || bulkDeleting}
+                    disabled={filteredConversations.length === 0 || bulkDeleting}
                   />
-                  <span className="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
+                  <span className="text-muted-foreground min-w-0 flex-1 text-xs tabular-nums">
                     {selectedConversationCount > 0
                       ? t("selectedCount", { count: selectedConversationCount })
-                      : agentFilter !== null
-                        ? t("filteredCount", { shown: filtered.length, total: conversations.length })
-                        : t("totalCount", { count: conversations.length })}
+                      : conversationCountLabel}
                   </span>
                   {selectedConversationCount > 0 && (
                     <Button
@@ -1347,7 +1453,8 @@ export default function BlueChatPage() {
                       disabled={bulkDeleting}
                       onClick={() => setBulkDeleteOpen(true)}
                     >
-                      <Trash2 data-icon="inline-start" /> {copy.delete}
+                      <Trash2Icon data-icon="inline-start" />
+                      {t("item.delete")}
                     </Button>
                   )}
                   <Button size="sm" variant="ghost" onClick={exitSelectionMode}>
@@ -1356,82 +1463,89 @@ export default function BlueChatPage() {
                 </div>
               ) : (
                 <div className="flex items-center gap-2 px-1">
-                  <span className="min-w-0 flex-1 text-xs tabular-nums text-muted-foreground">
-                    {agentFilter !== null
-                      ? t("filteredCount", { shown: filtered.length, total: conversations.length })
-                      : t("totalCount", { count: conversations.length })}
+                  <span className="text-muted-foreground min-w-0 flex-1 text-xs tabular-nums">
+                    {conversationCountLabel}
                   </span>
                   <Button
                     size="sm"
                     variant="ghost"
                     className="text-muted-foreground"
                     onClick={() => setSelectionMode(true)}
-                    disabled={filtered.length === 0}
+                    disabled={filteredConversations.length === 0}
                   >
-                    <ListChecks data-icon="inline-start" /> {t("multiSelect")}
+                    <ListChecksIcon data-icon="inline-start" />
+                    {t("multiSelect")}
                   </Button>
                 </div>
               ))}
           </div>
-          <ScrollArea type="auto" className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
+          <ScrollArea
+            key={agentFilter === null ? "all" : `agent:${agentFilter}`}
+            type="auto"
+            className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!"
+          >
             <div className="flex min-w-0 flex-col gap-0.5 p-2">
-              {!loaded && <p className="px-2 py-5 text-center text-xs text-muted-foreground">{copy.loading}</p>}
-              {loaded && conversations.length === 0 && (
-                <p className="px-2 py-5 text-center text-xs text-muted-foreground">{copy.noConversations}</p>
+              {filteredConversations.length === 0 && (
+                <p className="text-muted-foreground px-2 py-6 text-center text-xs">
+                  {agentFilter === null ? t("emptyAll") : t("emptyForAgent")}
+                </p>
               )}
-              {loaded && conversations.length > 0 && filtered.length === 0 && (
-                <p className="px-2 py-5 text-center text-xs text-muted-foreground">{copy.noMatches}</p>
-              )}
-              {pinnedConversations.map((conversation) => (
+              {pinnedConversations.map((c) => (
                 <ConversationItem
-                  key={conversation.id}
-                  conversation={conversation}
-                  active={selectedID === conversation.id}
-                  dateLocale={dateLocale}
+                  key={c.id}
+                  conv={c}
+                  agent={agentByKey.get(c.agent_key)}
+                  active={selectedId === c.id}
+                  renaming={renamingId === c.id}
+                  renameText={renamingId === c.id ? renameText : ""}
+                  onSelect={selectConversation}
+                  onStartRename={startRename}
+                  onRenameText={setRenameText}
+                  onCommitRename={commitRename}
+                  onCancelRename={cancelRename}
+                  onTogglePinned={togglePinned}
+                  onDelete={del}
                   selectionMode={selectionMode}
-                  selectedForDelete={selectedConversationIds.has(conversation.id)}
-                  onSelect={setSelectedID}
-                  onRename={renameConversation}
-                  onPin={(item) => void togglePin(item)}
-                  onDelete={setDeleting}
+                  selectedForDelete={selectedConversationIds.has(c.id)}
                   onSelectedForDeleteChange={toggleConversationSelected}
                 />
               ))}
-              {recentConversations.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setGroupCollapsed((current) => !current)}
-                  aria-expanded={!groupCollapsed}
-                  className="sticky top-0 z-10 flex min-w-0 items-center gap-1.5 rounded-md bg-card px-1.5 py-1 text-left font-medium text-[11px] text-muted-foreground transition-colors hover:bg-accent/50"
-                >
-                  <ChevronRight
-                    className={cn("size-3 shrink-0 transition-transform", !groupCollapsed && "rotate-90")}
-                  />
-                  <Bot className="size-3 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate">{copy.analyst}</span>
-                  {recentConversations.some((conversation) => conversation.running) && (
-                    <Spinner className="size-3 shrink-0" />
-                  )}
-                  <span className="shrink-0 tabular-nums opacity-60">{recentConversations.length}</span>
-                </button>
-              )}
-              {!groupCollapsed &&
-                recentConversations.map((conversation) => (
-                  <ConversationItem
-                    key={conversation.id}
-                    conversation={conversation}
-                    active={selectedID === conversation.id}
-                    dateLocale={dateLocale}
-                    selectionMode={selectionMode}
-                    selectedForDelete={selectedConversationIds.has(conversation.id)}
-                    onSelect={setSelectedID}
-                    onRename={renameConversation}
-                    onPin={(item) => void togglePin(item)}
-                    onDelete={setDeleting}
-                    onSelectedForDeleteChange={toggleConversationSelected}
-                  />
-                ))}
-              {visible.length < filtered.length && (
+              {agentGroups.map((group) => {
+                const collapsed = collapsedAgents.has(group.key);
+                return (
+                  <React.Fragment key={group.key}>
+                    <AgentGroupHeader
+                      group={group}
+                      collapsed={collapsed}
+                      hasActive={group.conversations.some((c) => c.id === selectedId)}
+                      onToggle={toggleAgentCollapsed}
+                    />
+                    {!collapsed &&
+                      group.conversations.map((c) => (
+                        <ConversationItem
+                          key={c.id}
+                          conv={c}
+                          agent={agentByKey.get(c.agent_key)}
+                          showAgent={false}
+                          active={selectedId === c.id}
+                          renaming={renamingId === c.id}
+                          renameText={renamingId === c.id ? renameText : ""}
+                          onSelect={selectConversation}
+                          onStartRename={startRename}
+                          onRenameText={setRenameText}
+                          onCommitRename={commitRename}
+                          onCancelRename={cancelRename}
+                          onTogglePinned={togglePinned}
+                          onDelete={del}
+                          selectionMode={selectionMode}
+                          selectedForDelete={selectedConversationIds.has(c.id)}
+                          onSelectedForDeleteChange={toggleConversationSelected}
+                        />
+                      ))}
+                  </React.Fragment>
+                );
+              })}
+              {visibleConversationCount < filteredConversations.length && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -1444,35 +1558,55 @@ export default function BlueChatPage() {
               )}
             </div>
           </ScrollArea>
-        </aside>
-        <div className="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
+        </div>
+
+        {/* right: chat view */}
+        <div className="bg-card flex min-w-0 flex-col overflow-hidden rounded-lg border">
           {selected ? (
-            <ConversationView key={selected.id} conversation={selected} profiles={profiles} onUpdated={reload} />
-          ) : selectedID != null ? (
+            <ChatView
+              key={selected.id}
+              conv={selected}
+              agents={agents}
+              profiles={profiles}
+              initial={pendingByConv[selected.id]}
+              onTitleMaybeChanged={reloadConvs}
+              onConvUpdated={reloadConvs}
+            />
+          ) : sourceRequested ? (
             <div role="status" className="p-6 text-sm text-muted-foreground">
-              {loaded ? t("deletedConversation") : t("loadingConversation")}
+              {convsLoaded ? t("deletedConversation") : t("loadingConversation")}
             </div>
           ) : (
-            <DraftView
+            <DraftChat
+              agents={chatAgents}
               profiles={profiles}
-              onStarted={(conversation) => {
-                setConversations((current) => [conversation, ...current.filter((item) => item.id !== conversation.id)]);
-                setSelectedID(conversation.id);
-                void reload();
+              onStarted={(c, pending) => {
+                if (agentFilter !== null && agentFilter !== c.agent_key) changeAgentFilter(null);
+                // Insert the new conversation immediately so `selected` resolves to
+                // it on this render (switching to ChatView right away, before the
+                // async reloadConvs lands); reloadConvs then reconciles titles etc.
+                if (pending) setPendingByConv((p) => ({ ...p, [c.id]: pending }));
+                setConvs((prev) => {
+                  if (prev.some((item) => item.id === c.id)) return prev;
+                  const firstUnpinned = prev.findIndex((item) => !conversationIsPinned(item));
+                  const insertAt = firstUnpinned < 0 ? prev.length : firstUnpinned;
+                  return [...prev.slice(0, insertAt), c, ...prev.slice(insertAt)];
+                });
+                setSelectedId(c.id);
+                void reloadConvs();
               }}
             />
           )}
         </div>
       </div>
-
       <AlertDialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("bulkDeleteTitle", { count: selectedConversationCount })}</AlertDialogTitle>
-            <AlertDialogDescription>{copy.deleteDescription}</AlertDialogDescription>
+            <AlertDialogDescription>{t("bulkDeleteDesc")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={bulkDeleting}>{copy.cancel}</AlertDialogCancel>
+            <AlertDialogCancel disabled={bulkDeleting}>{t("item.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={bulkDeleting || selectedConversationCount === 0}
@@ -1481,34 +1615,8 @@ export default function BlueChatPage() {
                 void deleteSelectedConversations();
               }}
             >
-              {bulkDeleting && <Loader2 data-icon="inline-start" className="animate-spin" />}
+              {bulkDeleting && <Loader2Icon data-icon="inline-start" className="animate-spin" />}
               {bulkDeleting ? t("deleting") : t("confirmDelete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={deleting != null}
-        onOpenChange={(open) => {
-          if (!open) setDeleting(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{copy.deleteTitle}</AlertDialogTitle>
-            <AlertDialogDescription>{copy.deleteDescription}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{copy.cancel}</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={actionBusy}
-              onClick={(event) => {
-                event.preventDefault();
-                void deleteConversation();
-              }}
-            >
-              {copy.delete}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

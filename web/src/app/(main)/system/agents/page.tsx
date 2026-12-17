@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
@@ -64,6 +65,14 @@ function AgentGridCard({ agent, onOpen, onDeleted }: { agent: Agent; onOpen: () 
               className="border-blue-500/40 bg-blue-500/10 px-1.5 py-0 text-[10px] text-blue-700 dark:text-blue-300"
             >
               {t("badgeBlueAnalyst")}
+            </Badge>
+          )}
+          {!isBlueAnalyst && agent.team === "blue" && (
+            <Badge
+              variant="outline"
+              className="border-blue-500/40 bg-blue-500/10 px-1.5 py-0 text-[10px] text-blue-700 dark:text-blue-300"
+            >
+              {t("badgeBlueTeam")}
             </Badge>
           )}
           {agent.builtin ? (
@@ -126,17 +135,19 @@ function CreateAgentDialog({ onCreated }: { onCreated: (key: string) => void }) 
   const [key, setKey] = React.useState("");
   const [name, setName] = React.useState("");
   const [description, setDescription] = React.useState("");
+  const [team, setTeam] = React.useState<"red" | "blue">("red");
   const [busy, setBusy] = React.useState(false);
 
   async function create() {
     setBusy(true);
     try {
-      const a = await api.createAgent(key.trim(), name.trim(), description.trim());
+      const a = await api.createAgent(key.trim(), name.trim(), description.trim(), team);
       toast.success(t("created", { name: a.name }));
       setOpen(false);
       setKey("");
       setName("");
       setDescription("");
+      setTeam("red");
       onCreated(a.key);
     } catch (e) {
       toast.error(t("createFailed", { msg: (e as Error).message }));
@@ -161,6 +172,19 @@ function CreateAgentDialog({ onCreated }: { onCreated: (key: string) => void }) 
           <DialogDescription>{t("createDesc")}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 py-2">
+          <div className="grid gap-1.5">
+            <Label htmlFor="agent-team">{t("teamLabel")}</Label>
+            <Select value={team} onValueChange={(value) => setTeam(value === "blue" ? "blue" : "red")}>
+              <SelectTrigger id="agent-team" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="red">{t("teamRed")}</SelectItem>
+                <SelectItem value="blue">{t("teamBlue")}</SelectItem>
+              </SelectContent>
+            </Select>
+            <span className="text-muted-foreground text-xs">{t("teamHint")}</span>
+          </div>
           <div className="grid gap-1.5">
             <Label htmlFor="agent-key">Key</Label>
             <Input

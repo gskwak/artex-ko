@@ -1047,7 +1047,9 @@ export const api = {
   // ---- agents ----
   agents: () => get<{ agents: Agent[] }>("/agents").then((r) => arr(r.agents)),
   getAgent: (key: string) => get<AgentDetail>(`/agents/${key}`),
-  createAgent: (key: string, name: string, description = "") => post<Agent>("/agents", { key, name, description }),
+  // team is fixed at creation: blue agents run only in the blue team chat.
+  createAgent: (key: string, name: string, description = "", team: "red" | "blue" = "red") =>
+    post<Agent>("/agents", { key, name, description, team }),
   updateAgent: (key: string, name: string, description = "") =>
     patch<{ ok: boolean }>(`/agents/${key}`, { name, description }),
   deleteAgent: (key: string) => del<{ deleted: string }>(`/agents/${key}`),

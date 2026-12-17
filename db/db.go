@@ -221,6 +221,42 @@ var builtinAgents = []builtinAgent{
 	// Blue analyst runs only through the case-analysis direct-LLM path. A unique
 	// role keeps it out of the general conversational SDK and its tool bindings.
 	{"blue_analyst", "Blue analyst", "blue_analyst", "Analyze stored case evidence, separate facts from hypotheses, and propose detection and response steps with verified citations.", nil, false, nil},
+	// Blue team chat agents mirror the red team's chat agents (auto / pentest):
+	// same runtime, tools and settings, but owned by the blue team chat. Their
+	// prompts are intentionally left empty here; operators write them in the UI.
+	{BlueAutoAgentKey, "Blue Auto", "assistant", "Blue team counterpart of Auto, run from the blue team chat.", nil, true, nil},
+	{BlueDefenseAgentKey, "Blue defense", "assistant", "Blue team counterpart of the independent penetration testing agent, run from the blue team chat.", nil, true, intp(0)},
+}
+
+// Agent teams. Conversations inherit the team of their agent: red agents run
+// only from /api/conversations and blue agents only from /api/blue/conversations.
+const (
+	TeamRed  = "red"
+	TeamBlue = "blue"
+
+	BlueAutoAgentKey    = "blue_auto"
+	BlueDefenseAgentKey = "blue_defense"
+)
+
+// builtinAgentTeams assigns built-in agents to the blue team; every other agent is red.
+var builtinAgentTeams = map[string]string{
+	"blue_analyst":      TeamBlue,
+	BlueAutoAgentKey:    TeamBlue,
+	BlueDefenseAgentKey: TeamBlue,
+}
+
+// BlueChatAgentMirrors maps each blue chat agent to the red agent whose default
+// tool, MCP and skill bindings it copies once when first created.
+var BlueChatAgentMirrors = map[string]string{
+	BlueAutoAgentKey:    "auto",
+	BlueDefenseAgentKey: "pentest",
+}
+
+func builtinAgentTeam(key string) string {
+	if team, ok := builtinAgentTeams[key]; ok {
+		return team
+	}
+	return TeamRed
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).
@@ -228,10 +264,10 @@ func (d *DB) seedBuiltins() error {
 	for _, a := range builtinAgents {
 		var agentID int64
 		err := d.QueryRow(`
-INSERT INTO agents(key, name, description, role, builtin, enabled, interactive_shell, run_seconds)
-VALUES ($1, $2, NULLIF($3,''), $4, true, true, $5, COALESCE($6, 1200))
-ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description
-RETURNING id`, a.key, a.name, a.desc, a.role, a.interactiveShell, a.runSeconds).Scan(&agentID)
+INSERT INTO agents(key, name, description, role, builtin, enabled, interactive_shell, run_seconds, team)
+VALUES ($1, $2, NULLIF($3,''), $4, true, true, $5, COALESCE($6, 1200), $7)
+ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, team = EXCLUDED.team
+RETURNING id`, a.key, a.name, a.desc, a.role, a.interactiveShell, a.runSeconds, builtinAgentTeam(a.key)).Scan(&agentID)
 		if err != nil {
 			return fmt.Errorf("agent %s: %w", a.key, err)
 		}

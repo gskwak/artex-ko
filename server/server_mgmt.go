@@ -315,12 +315,19 @@ func (s *Server) pgCreateAgent(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	var req struct{ Key, Name, Description string }
+	var req struct{ Key, Name, Description, Team string }
 	if err := decode(r, &req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
 	req.Key, req.Name = strings.TrimSpace(req.Key), strings.TrimSpace(req.Name)
+	// The team is fixed at creation: /api/blue/agents always makes a blue agent;
+	// /api/agents makes a red one unless the body asks for "blue". A blue agent
+	// runs only in the blue team chat and never shows up in the red team chat.
+	team := db.NormalizeTeam(strings.TrimSpace(req.Team))
+	if requestTeam(r) == db.TeamBlue {
+		team = db.TeamBlue
+	}
 	if !reAgentKey.MatchString(req.Key) {
 		writeErr(w, 400, errMgmtAgentKeyFormat)
 		return
@@ -333,7 +340,7 @@ func (s *Server) pgCreateAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, errMgmtAgentKeyExists)
 		return
 	}
-	a, err := pg.CreateAgent(req.Key, req.Name, req.Description)
+	a, err := pg.CreateAgent(req.Key, req.Name, req.Description, team)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

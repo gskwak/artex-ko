@@ -53,7 +53,7 @@ func TestMigrateLegacyReporterPrompt(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	key := fmt.Sprintf("reporter_migration_%d", time.Now().UnixNano())
-	agent, err := d.CreateAgent(key, "Reporter migration test", "")
+	agent, err := d.CreateAgent(key, "Reporter migration test", "", TeamRed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestMigrateLegacyCustomStarterPrompt(t *testing.T) {
 		t.Fatal("legacy starter hash does not match the previous release")
 	}
 	key := fmt.Sprintf("starter_migration_%d", time.Now().UnixNano())
-	agent, err := d.CreateAgent(key, "Starter migration test", "")
+	agent, err := d.CreateAgent(key, "Starter migration test", "", TeamRed)
 	if err != nil {
 		t.Fatal(err)
 	}

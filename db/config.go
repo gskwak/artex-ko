@@ -445,6 +445,7 @@ type Agent struct {
 	Name             string `json:"name"`
 	Description      string `json:"description"`
 	Role             string `json:"role"`
+	Team             string `json:"team"` // red | blue: which team's chat may run this agent.
 	Builtin          bool   `json:"builtin"`
 	Enabled          bool   `json:"enabled"`
 	LLMProfileID     *int64 `json:"llm_profile_id"`    // Bound LLM profile; nil follows the task/session pin, then the globally active profile.
@@ -467,12 +468,12 @@ type Agent struct {
 	TriggerMaxParallel int    `json:"trigger_max_parallel"`
 }
 
-const agentCols = `id,key,name,COALESCE(description,''),role,builtin,enabled,COALESCE(max_turns,0),COALESCE(run_seconds,600),COALESCE(web_search,false),COALESCE(interactive_shell,false),COALESCE(wrapup_prompt,''),COALESCE(wrapup_max_turns,0),COALESCE(task_timeout_wrapup_prompt,''),COALESCE(task_timeout_wrapup_max_turns,0),COALESCE(trigger_run_mode,'serial'),COALESCE(trigger_merge_mode,'all'),COALESCE(trigger_max_parallel,5),llm_profile_id`
+const agentCols = `id,key,name,COALESCE(description,''),role,builtin,enabled,COALESCE(max_turns,0),COALESCE(run_seconds,600),COALESCE(web_search,false),COALESCE(interactive_shell,false),COALESCE(wrapup_prompt,''),COALESCE(wrapup_max_turns,0),COALESCE(task_timeout_wrapup_prompt,''),COALESCE(task_timeout_wrapup_max_turns,0),COALESCE(trigger_run_mode,'serial'),COALESCE(trigger_merge_mode,'all'),COALESCE(trigger_max_parallel,5),llm_profile_id,COALESCE(team,'red')`
 
 func scanAgent(sc interface{ Scan(...any) error }) (*Agent, error) {
 	var a Agent
 	var prof sql.NullInt64 // llm_profile_id is NULL when no profile is bound.
-	err := sc.Scan(&a.ID, &a.Key, &a.Name, &a.Description, &a.Role, &a.Builtin, &a.Enabled, &a.MaxTurns, &a.RunSecs, &a.WebSearch, &a.InteractiveShell, &a.WrapupPrompt, &a.WrapupMaxTurns, &a.TaskTimeoutWrapupPrompt, &a.TaskTimeoutWrapupMaxTurns, &a.TriggerRunMode, &a.TriggerMergeMode, &a.TriggerMaxParallel, &prof)
+	err := sc.Scan(&a.ID, &a.Key, &a.Name, &a.Description, &a.Role, &a.Builtin, &a.Enabled, &a.MaxTurns, &a.RunSecs, &a.WebSearch, &a.InteractiveShell, &a.WrapupPrompt, &a.WrapupMaxTurns, &a.TaskTimeoutWrapupPrompt, &a.TaskTimeoutWrapupMaxTurns, &a.TriggerRunMode, &a.TriggerMergeMode, &a.TriggerMaxParallel, &prof, &a.Team)
 	if err == nil && prof.Valid {
 		v := prof.Int64
 		a.LLMProfileID = &v
@@ -556,13 +557,14 @@ func (d *DB) AgentBindingCounts() (mcp map[int64]int, skill map[int64]int, tools
 }
 
 // CreateAgent inserts a custom (builtin=false) conversational agent with role
-// 'assistant'. Returns the new row. Callers validate key/name upstream; the DB
-// enforces key charset + uniqueness and the role check constraint.
-func (d *DB) CreateAgent(key, name, description string) (*Agent, error) {
+// 'assistant' owned by team (red|blue; anything else is red). Returns the new
+// row. Callers validate key/name upstream; the DB enforces key charset +
+// uniqueness and the role/team check constraints.
+func (d *DB) CreateAgent(key, name, description, team string) (*Agent, error) {
 	a, err := scanAgent(d.QueryRow(`
-INSERT INTO agents(key, name, description, role, builtin, enabled)
-VALUES ($1, $2, NULLIF($3,''), 'assistant', false, true)
-RETURNING `+agentCols, key, name, description))
+INSERT INTO agents(key, name, description, role, builtin, enabled, team)
+VALUES ($1, $2, NULLIF($3,''), 'assistant', false, true, $4)
+RETURNING `+agentCols, key, name, description, NormalizeTeam(team)))
 	if err != nil {
 		return nil, err
 	}

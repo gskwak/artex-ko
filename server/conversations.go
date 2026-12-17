@@ -116,10 +116,16 @@ func (s *Server) pgListConversations(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	teams, err := conversationTeams(pg)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	team := requestTeam(r)
 	items := make([]conversationListItem, 0, len(cs))
 	s.chatMu.Lock()
 	for _, c := range cs {
-		if c.AgentKey == blueChatAgentKey {
+		if teamOfKey(teams, c.AgentKey) != team {
 			continue
 		}
 		items = append(items, conversationListItem{Conversation: c, Running: s.chatBusy[s.convBusyKey(c.ID)]})
@@ -155,7 +161,7 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if a == nil {
+	if a == nil || agentTeam(a, req.AgentKey) != requestTeam(r) {
 		writeErr(w, 404, convErrAgentNotFound)
 		return
 	}
@@ -229,7 +235,13 @@ func (s *Server) convByID(w http.ResponseWriter, r *http.Request) (*db.DB, *db.C
 		writeErr(w, 404, "conversation not found")
 		return nil, nil, false
 	}
-	if c.AgentKey == blueChatAgentKey && !strings.HasPrefix(r.URL.Path, "/api/blue/conversations/") {
+	// Each team's routes see only conversations whose agent belongs to that team.
+	inTeam, err := conversationInTeam(pg, c, requestTeam(r))
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return nil, nil, false
+	}
+	if !inTeam {
 		writeErr(w, http.StatusNotFound, "conversation not found")
 		return nil, nil, false
 	}
@@ -345,7 +357,15 @@ func (s *Server) pgDeleteConversationsBatch(w http.ResponseWriter, r *http.Reque
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if c != nil && c.AgentKey == blueChatAgentKey {
+		if c == nil {
+			continue // Reported per item below.
+		}
+		inTeam, err := conversationInTeam(pg, c, requestTeam(r))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !inTeam {
 			writeErr(w, http.StatusNotFound, "conversation not found")
 			return
 		}

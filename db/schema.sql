@@ -834,6 +834,17 @@ ALTER TABLE agents ADD COLUMN IF NOT EXISTS trigger_max_parallel INTEGER NOT NUL
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS llm_profile_id BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL;
 -- Change the run_seconds default per run from 600 to 1200 for new rows; leave existing rows intact.
 ALTER TABLE agents ALTER COLUMN run_seconds SET DEFAULT 1200;
+-- Team ownership: 'red' agents serve the red team chat, 'blue' agents the blue team chat.
+-- Conversations inherit their team from their agent, so the two chats never share threads.
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS team TEXT NOT NULL DEFAULT 'red';
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid='agents'::regclass AND conname='agents_team_ck'
+    ) THEN
+        ALTER TABLE agents ADD CONSTRAINT agents_team_ck CHECK (team IN ('red','blue'));
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_agents_llm_profile ON agents(llm_profile_id) WHERE llm_profile_id IS NOT NULL;
 DROP TRIGGER IF EXISTS trg_agents_upd ON agents;
 CREATE TRIGGER trg_agents_upd BEFORE UPDATE ON agents

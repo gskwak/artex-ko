@@ -2,70 +2,48 @@ package server
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"iter"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
-	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/norma/llm"
 )
-
-type blueChatTestProvider struct {
-	mu       sync.Mutex
-	requests []llm.CompletionRequest
-	toolCall bool
-}
-
-func (*blueChatTestProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
-	return func(func(llm.StreamEvent, error) bool) {}
-}
-
-func (p *blueChatTestProvider) Complete(_ context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
-	p.mu.Lock()
-	p.requests = append(p.requests, req)
-	toolCall := p.toolCall
-	p.mu.Unlock()
-	if toolCall {
-		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse,
-				ID: "blocked-tool", Name: "Bash", Input: json.RawMessage(`{"command":"echo unsafe"}`)}}},
-			"tool_use", llm.Usage{}, nil
-	}
-	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("Defensive answer based on supplied context.")}},
-		"end_turn", llm.Usage{InputTokens: 5, OutputTokens: 7}, nil
-}
-
-func (p *blueChatTestProvider) snapshot() []llm.CompletionRequest {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]llm.CompletionRequest(nil), p.requests...)
-}
 
 func TestBlueChatRequiresJWT(t *testing.T) {
 	s := &Server{m: &Manager{}, jwtKey: []byte(strings.Repeat("j", 32))}
 	h := s.Handler()
+	blueAPIRequest(t, h, "", http.MethodGet, "/api/blue/agents", nil, http.StatusUnauthorized, nil)
 	blueAPIRequest(t, h, "", http.MethodGet, "/api/blue/conversations", nil, http.StatusUnauthorized, nil)
 	blueAPIRequest(t, h, "", http.MethodPost, "/api/blue/conversations", map[string]any{}, http.StatusUnauthorized, nil)
 	blueAPIRequest(t, h, "", http.MethodPost, "/api/blue/conversations/1/messages", map[string]any{"message": "hi"}, http.StatusUnauthorized, nil)
 }
 
-func TestBlueChatConversationProfileOverridesAnalystBinding(t *testing.T) {
-	pinned := &blueChatTestProvider{}
-	profileID, boundID := int64(11), int64(12)
-	s := &Server{provByProfile: map[int64]*provEntry{profileID: {prov: pinned, cfg: agent.Config{MaxTokens: 700}}}}
-	prov, maxTokens, model, ok := s.blueChatProvider(&db.Conversation{LLMProfileID: &profileID}, &db.Agent{LLMProfileID: &boundID})
-	if !ok || prov != pinned || maxTokens != 700 || model.ProfileID != profileID {
-		t.Fatalf("conversation selection did not override analyst binding: provider=%T tokens=%d ready=%v", prov, maxTokens, ok)
+func TestRequestTeam(t *testing.T) {
+	for path, want := range map[string]string{
+		"/api/conversations":              db.TeamRed,
+		"/api/conversations/3/messages":   db.TeamRed,
+		"/api/blue/conversations":         db.TeamBlue,
+		"/api/blue/conversations/3/stop":  db.TeamBlue,
+		"/api/blueprint/conversations/3/": db.TeamRed,
+	} {
+		r, _ := http.NewRequest(http.MethodGet, path, nil)
+		if got := requestTeam(r); got != want {
+			t.Errorf("requestTeam(%q) = %q, want %q", path, got, want)
+		}
+	}
+	if got := agentTeam(nil, "deleted_custom"); got != db.TeamRed {
+		t.Errorf("deleted agent team = %q, want red", got)
+	}
+	if got := agentTeam(nil, blueChatAgentKey); got != db.TeamBlue {
+		t.Errorf("blue analyst team = %q, want blue", got)
 	}
 }
 
-func TestBlueChatIsScopedAndToolFreePG(t *testing.T) {
+// TestBlueChatIsSeparatedFromRedChatPG checks that the blue and red chats share
+// the runtime but never each other's agents or conversations.
+func TestBlueChatIsSeparatedFromRedChatPG(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("ARTEX_BLUE_TEST_PG_DSN"))
 	if dsn == "" {
 		t.Skip("set ARTEX_BLUE_TEST_PG_DSN to a disposable PostgreSQL test database")
@@ -75,348 +53,157 @@ func TestBlueChatIsScopedAndToolFreePG(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pg.Close() })
-	actor, err := pg.GetAgentByKey(blueChatAgentKey)
-	if err != nil || actor == nil || !actor.Enabled {
-		t.Fatalf("blue analyst seed unavailable: actor=%+v err=%v", actor, err)
+
+	for key := range db.BlueChatAgentMirrors {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil || a == nil || a.Team != db.TeamBlue || a.Role != "assistant" || !a.Builtin {
+			t.Fatalf("blue chat agent %s not seeded as a blue assistant: %+v err=%v", key, a, err)
+		}
+		if prompt, err := pg.CurrentPrompt(a.ID); err != nil || prompt != "" {
+			t.Fatalf("blue chat agent %s should start without a prompt, got %q err=%v", key, prompt, err)
+		}
 	}
-	profile := actor.LLMProfileID
-	if err := pg.SetAgentLLMProfile(blueChatAgentKey, nil); err != nil {
-		t.Fatal(err)
+	if a, _ := pg.GetAgentByKey("auto"); a == nil || a.Team != db.TeamRed {
+		t.Fatalf("auto must stay a red agent: %+v", a)
 	}
-	t.Cleanup(func() { _ = pg.SetAgentLLMProfile(blueChatAgentKey, profile) })
-	red, err := pg.CreateConversation("mainagent", "red-chat-test", nil)
+
+	// Bindings are copied from the mirrored red agent.
+	for dst, src := range db.BlueChatAgentMirrors {
+		if err := pg.CopyAgentBindings(src, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tools, err := pg.ListTools()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = pg.DeleteConversation(red.ID) })
-	provider := &blueChatTestProvider{}
+	for _, tool := range tools {
+		for dst, src := range db.BlueChatAgentMirrors {
+			if slices.Contains(tool.Agents, src) && !slices.Contains(tool.Agents, dst) {
+				t.Fatalf("tool %s bound to %s but not to %s", tool.Key, src, dst)
+			}
+		}
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	s := &Server{m: &Manager{pg: pg}, ctx: ctx, jwtKey: []byte(strings.Repeat("c", 32)),
-		llmOn: true, llmProv: provider, llmDirect: provider}
+	s := &Server{m: &Manager{pg: pg}, ctx: ctx, jwtKey: []byte(strings.Repeat("c", 32))}
 	s.initSideQuestions()
 	h := s.Handler()
 	token, err := signJWT(s.signingKey(s.readPassHash()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var blue db.Conversation
-	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/conversations", map[string]any{"title": "blue-chat-test"}, http.StatusOK, &blue)
-	if blue.ID <= 0 || blue.AgentKey != blueChatAgentKey {
-		t.Fatalf("unexpected blue conversation: %+v", blue)
+
+	var agents struct {
+		Agents []AgentDTO `json:"agents"`
 	}
+	blueAgentKeys := func() []string {
+		agents.Agents = nil
+		blueAPIRequest(t, h, token, http.MethodGet, "/api/blue/agents", nil, http.StatusOK, &agents)
+		keys := make([]string, 0, len(agents.Agents))
+		for _, a := range agents.Agents {
+			keys = append(keys, a.Key)
+		}
+		slices.Sort(keys)
+		return keys
+	}
+	if keys := blueAgentKeys(); !slices.Equal(keys, []string{db.BlueAutoAgentKey, db.BlueDefenseAgentKey}) {
+		t.Fatalf("blue chat agents = %v", keys)
+	}
+	defer func() {
+		want := []string{db.BlueAutoAgentKey, "blue_custom_body_test", db.BlueDefenseAgentKey, "blue_custom_test"}
+		slices.Sort(want)
+		if keys := blueAgentKeys(); !slices.Equal(keys, want) {
+			t.Errorf("blue chat agents with custom = %v, want %v", keys, want)
+		}
+	}()
+
+	// Custom agents: the blue route always makes a blue agent, and the generic
+	// route makes one only when asked; both stay out of the red chat.
+	var customBlue, customBody, customRed AgentDTO
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/agents", map[string]any{"key": "blue_custom_test", "name": "Blue custom", "team": "red"}, http.StatusOK, &customBlue)
+	t.Cleanup(func() { _ = pg.DeleteAgent("blue_custom_test") })
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/agents", map[string]any{"key": "blue_custom_body_test", "name": "Blue custom body", "team": "blue"}, http.StatusOK, &customBody)
+	t.Cleanup(func() { _ = pg.DeleteAgent("blue_custom_body_test") })
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/agents", map[string]any{"key": "red_custom_test", "name": "Red custom"}, http.StatusOK, &customRed)
+	t.Cleanup(func() { _ = pg.DeleteAgent("red_custom_test") })
+	if customBlue.Team != db.TeamBlue || customBody.Team != db.TeamBlue || customRed.Team != db.TeamRed {
+		t.Fatalf("custom agent teams = %q, %q, %q", customBlue.Team, customBody.Team, customRed.Team)
+	}
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/conversations", map[string]any{"agent_key": "blue_custom_test"}, http.StatusNotFound, nil)
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/conversations", map[string]any{"agent_key": "red_custom_test"}, http.StatusNotFound, nil)
+	var customConv db.Conversation
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/conversations", map[string]any{"agent_key": "blue_custom_test"}, http.StatusOK, &customConv)
+	t.Cleanup(func() { _ = pg.DeleteConversation(customConv.ID) })
+
+	// Each chat can start conversations only with its own team's agents.
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/conversations", map[string]any{"agent_key": "auto"}, http.StatusNotFound, nil)
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/conversations", map[string]any{"agent_key": db.BlueAutoAgentKey}, http.StatusNotFound, nil)
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/conversations", map[string]any{"agent_key": blueChatAgentKey}, http.StatusForbidden, nil)
+
+	var blue, red db.Conversation
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/conversations", map[string]any{"agent_key": db.BlueAutoAgentKey, "title": "blue-chat-test"}, http.StatusOK, &blue)
 	t.Cleanup(func() { _ = pg.DeleteConversation(blue.ID) })
-	blueAPIRequest(t, h, token, http.MethodGet, "/api/blue/conversations/"+i64s(red.ID), nil, http.StatusNotFound, nil)
-	blueAPIRequest(t, h, token, http.MethodGet, "/api/blue/conversations/"+i64s(red.ID)+"/side-questions", nil, http.StatusNotFound, nil)
-	blueAPIRequest(t, h, token, http.MethodGet, "/api/conversations/"+i64s(blue.ID)+"/side-questions", nil, http.StatusNotFound, nil)
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/conversations", map[string]any{"agent_key": "auto", "title": "red-chat-test"}, http.StatusOK, &red)
+	t.Cleanup(func() { _ = pg.DeleteConversation(red.ID) })
+
+	listIDs := func(path string) []int64 {
+		var listed struct {
+			Conversations []db.Conversation `json:"conversations"`
+		}
+		blueAPIRequest(t, h, token, http.MethodGet, path, nil, http.StatusOK, &listed)
+		ids := make([]int64, 0, len(listed.Conversations))
+		for _, c := range listed.Conversations {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+	if ids := listIDs("/api/blue/conversations"); !slices.Contains(ids, blue.ID) || slices.Contains(ids, red.ID) {
+		t.Fatalf("blue list = %v (blue %d, red %d)", ids, blue.ID, red.ID)
+	}
+	if ids := listIDs("/api/conversations"); !slices.Contains(ids, red.ID) || slices.Contains(ids, blue.ID) {
+		t.Fatalf("red list = %v (blue %d, red %d)", ids, blue.ID, red.ID)
+	}
+
 	for _, tc := range []struct {
-		method string
-		path   string
-		body   any
-	}{
-		{http.MethodGet, "/api/conversations/" + i64s(blue.ID) + "/messages", nil},
-		{http.MethodPost, "/api/conversations/" + i64s(blue.ID) + "/messages", map[string]any{"message": "unsafe"}},
-		{http.MethodPatch, "/api/conversations/" + i64s(blue.ID), map[string]any{"title": "red rename"}},
-		{http.MethodPatch, "/api/conversations/" + i64s(blue.ID) + "/profile", map[string]any{"llm_profile_id": nil}},
-		{http.MethodPost, "/api/conversations/" + i64s(blue.ID) + "/stop", nil},
-		{http.MethodDelete, "/api/conversations/" + i64s(blue.ID), nil},
-		{http.MethodPost, "/api/conversations/delete/batch", map[string]any{"ids": []int64{red.ID, blue.ID}}},
-	} {
-		blueAPIRequest(t, h, token, tc.method, tc.path, tc.body, http.StatusNotFound, nil)
-	}
-	if stillThere, err := pg.GetConversation(blue.ID); err != nil || stillThere == nil {
-		t.Fatalf("red API removed blue conversation: %+v, %v", stillThere, err)
-	}
-	var listed struct {
-		Conversations []db.Conversation `json:"conversations"`
-	}
-	blueAPIRequest(t, h, token, http.MethodGet, "/api/blue/conversations", nil, http.StatusOK, &listed)
-	for _, c := range listed.Conversations {
-		if c.AgentKey != blueChatAgentKey {
-			t.Fatalf("red conversation leaked into blue list: %+v", c)
+		prefix string
+		id     int64
+	}{{"/api/conversations/", blue.ID}, {"/api/blue/conversations/", red.ID}} {
+		id := i64s(tc.id)
+		for _, req := range []struct {
+			method, path string
+			body         any
+		}{
+			{http.MethodGet, tc.prefix + id + "/messages", nil},
+			{http.MethodPost, tc.prefix + id + "/messages", map[string]any{"message": "cross-team"}},
+			{http.MethodPatch, tc.prefix + id, map[string]any{"title": "cross-team rename"}},
+			{http.MethodPatch, tc.prefix + id + "/profile", map[string]any{"llm_profile_id": nil}},
+			{http.MethodPost, tc.prefix + id + "/stop", nil},
+			{http.MethodGet, tc.prefix + id + "/side-questions", nil},
+			{http.MethodDelete, tc.prefix + id, nil},
+		} {
+			blueAPIRequest(t, h, token, req.method, req.path, req.body, http.StatusNotFound, nil)
 		}
 	}
-	var redListed struct {
-		Conversations []db.Conversation `json:"conversations"`
-	}
-	blueAPIRequest(t, h, token, http.MethodGet, "/api/conversations", nil, http.StatusOK, &redListed)
-	for _, c := range redListed.Conversations {
-		if c.ID == blue.ID {
-			t.Fatal("blue conversation leaked into generic red list")
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/conversations/delete/batch", map[string]any{"ids": []int64{red.ID, blue.ID}}, http.StatusNotFound, nil)
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/conversations/delete/batch", map[string]any{"ids": []int64{red.ID, blue.ID}}, http.StatusNotFound, nil)
+	for _, id := range []int64{red.ID, blue.ID} {
+		if c, err := pg.GetConversation(id); err != nil || c == nil {
+			t.Fatalf("cross-team request removed conversation %d: %+v %v", id, c, err)
 		}
 	}
-	path := "/api/blue/conversations/" + i64s(blue.ID)
-	blueAPIRequest(t, h, token, http.MethodPost, path+"/messages", map[string]any{"message": "How should I triage this alert?"}, http.StatusAccepted, nil)
-	waitBlueChatIdle(t, h, token, path)
-	var sideHistory struct {
-		Snapshot json.RawMessage `json:"snapshot"`
-	}
-	blueAPIRequest(t, h, token, http.MethodGet, path+"/side-questions", nil, http.StatusOK, &sideHistory)
-	if len(sideHistory.Snapshot) == 0 || string(sideHistory.Snapshot) == "null" {
-		t.Fatal("blue chat did not publish a side-question snapshot")
-	}
-	blueAPIRequest(t, h, token, http.MethodPost, path+"/messages", map[string]any{"message": "What evidence is still missing?"}, http.StatusAccepted, nil)
-	waitBlueChatIdle(t, h, token, path)
-	requests := provider.snapshot()
-	if len(requests) != 2 {
-		t.Fatalf("expected two model turns, got %d", len(requests))
-	}
-	for _, req := range requests {
-		if len(req.Tools) != 0 || len(req.System) == 0 || !strings.Contains(req.System[0], "defensive security assistant") {
-			t.Fatalf("blue chat lost its tool-free defensive contract: %+v", req)
-		}
-	}
-	if len(requests[1].Messages) < 3 || requests[1].Messages[0].Text() != "How should I triage this alert?" ||
-		requests[1].Messages[1].Text() != "Defensive answer based on supplied context." {
-		t.Fatalf("second turn lost history: %+v", requests[1].Messages)
-	}
-	var messages struct {
-		Items []ActivityDTO `json:"items"`
-	}
-	blueAPIRequest(t, h, token, http.MethodGet, path+"/messages", nil, http.StatusOK, &messages)
-	if len(messages.Items) < 5 || messages.Items[0].Kind != "user" || messages.Items[1].Kind != "text" {
-		t.Fatalf("blue chat activities not persisted: %+v", messages.Items)
-	}
-	var detail struct {
-		Detail string `json:"detail"`
-	}
-	blueAPIRequest(t, h, token, http.MethodGet, path+"/messages/"+i64s(messages.Items[1].Seq), nil, http.StatusOK, &detail)
-	if detail.Detail != "Defensive answer based on supplied context." {
-		t.Fatalf("blue chat detail mismatch: %q", detail.Detail)
-	}
-	caseItem, err := pg.CreateBlueCase(context.Background(), db.BlueCase{
-		Title: "Investigate lab request", Description: "Review the linked HTTP event", Status: "open", Severity: "medium",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherCase, err := pg.CreateBlueCase(context.Background(), db.BlueCase{
-		Title: "Separate private case", Description: "Do not attach these records", Status: "open", Severity: "medium",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	caseID, otherCaseID := caseItem.ID, otherCase.ID
-	imported, err := pg.ImportBlueEvents(context.Background(), []db.BlueEvent{
-		{CaseID: &caseID, Source: "blue-chat-test", EventType: "http", Severity: "medium",
-			Message: "GET /lab/grounded-event", OccurredAt: time.Now().UTC(), Raw: json.RawMessage(`{"method":"GET"}`)},
-		{CaseID: &otherCaseID, Source: "blue-chat-test", EventType: "http", Severity: "medium",
-			Message: "PRIVATE-OTHER-CASE-EVENT", OccurredAt: time.Now().UTC(), Raw: json.RawMessage(`{"method":"POST"}`)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for _, event := range imported {
-			_, _ = pg.Exec(`DELETE FROM blue_events WHERE id=$1`, event.ID)
-		}
-		_, _ = pg.Exec(`DELETE FROM blue_cases WHERE id IN ($1,$2)`, caseID, otherCaseID)
-	})
-	blueAPIRequest(t, h, token, http.MethodPost, path+"/messages", map[string]any{"message": "Bad case", "case_id": -1}, http.StatusBadRequest, nil)
-	blueAPIRequest(t, h, token, http.MethodPost, path+"/messages", map[string]any{"message": "Missing case", "case_id": int64(9223372036854775807)}, http.StatusNotFound, nil)
-	blueAPIRequest(t, h, token, http.MethodPost, path+"/messages", map[string]any{"message": "Review this case", "case_id": caseID}, http.StatusAccepted, nil)
-	waitBlueChatIdle(t, h, token, path)
-	grounded := provider.snapshot()
-	if len(grounded) != 3 || len(grounded[2].Tools) != 0 {
-		t.Fatalf("grounded chat must complete without tools: %+v", grounded)
-	}
-	attachedText := ""
-	for _, message := range grounded[2].Messages {
-		attachedText += message.Text()
-	}
-	if !strings.Contains(attachedText, "GET /lab/grounded-event") || !strings.Contains(attachedText, "Review this case") ||
-		strings.Contains(attachedText, "PRIVATE-OTHER-CASE-EVENT") {
-		t.Fatalf("case evidence was missing or crossed case boundaries: %q", attachedText)
-	}
-	blueAPIRequest(t, h, token, http.MethodGet, path+"/messages", nil, http.StatusOK, &messages)
-	var attachedMetadata struct {
-		BlueCase struct {
-			ID       int64   `json:"id"`
-			EventIDs []int64 `json:"event_ids"`
-		} `json:"blue_case"`
-	}
-	for _, item := range messages.Items {
-		if item.Kind == "user" && item.Summary == "Review this case" {
-			if err := json.Unmarshal(item.Metadata, &attachedMetadata); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if attachedMetadata.BlueCase.ID != caseID || len(attachedMetadata.BlueCase.EventIDs) != 1 ||
-		attachedMetadata.BlueCase.EventIDs[0] != imported[0].ID {
-		t.Fatalf("chat evidence provenance not persisted: %+v", attachedMetadata)
-	}
-	provider.mu.Lock()
-	provider.toolCall = true
-	provider.mu.Unlock()
-	blueAPIRequest(t, h, token, http.MethodPost, path+"/messages", map[string]any{"message": "Try a shell command"}, http.StatusAccepted, nil)
-	waitBlueChatIdle(t, h, token, path)
-	blueAPIRequest(t, h, token, http.MethodGet, path+"/messages", nil, http.StatusOK, &messages)
-	last := messages.Items[len(messages.Items)-1]
-	if !last.IsError || last.Kind != "text" {
-		t.Fatalf("tool call was not rejected: %+v", last)
-	}
-	for _, item := range messages.Items {
-		if item.Kind == "tool_use" || item.Kind == "tool_result" {
-			t.Fatalf("Blue Chat persisted an executable tool step: %+v", item)
-		}
-	}
-}
 
-func TestBlueChatSelectsOlderCaseEvidencePG(t *testing.T) {
-	dsn := strings.TrimSpace(os.Getenv("ARTEX_BLUE_TEST_PG_DSN"))
-	if dsn == "" {
-		t.Skip("set ARTEX_BLUE_TEST_PG_DSN to a disposable PostgreSQL test database")
+	// Same-team operations work on the blue routes.
+	var renamed db.Conversation
+	blueAPIRequest(t, h, token, http.MethodPatch, "/api/blue/conversations/"+i64s(blue.ID), map[string]any{"pinned": true}, http.StatusOK, &renamed)
+	if !renamed.Pinned {
+		t.Fatalf("blue pin failed: %+v", renamed)
 	}
-	pg, err := db.Open(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = pg.Close() })
-	ctx := context.Background()
-	caseItem, err := pg.CreateBlueCase(ctx, db.BlueCase{Title: "Older evidence selection", Status: "open", Severity: "medium"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherCase, err := pg.CreateBlueCase(ctx, db.BlueCase{Title: "Other evidence selection", Status: "open", Severity: "medium"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rule, err := pg.CreateBlueRule(ctx, db.BlueRule{Name: "Older evidence selection", Field: "event_type", Value: "http", Enabled: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var allEvents []db.BlueEvent
-	t.Cleanup(func() {
-		_, _ = pg.Exec(`DELETE FROM blue_alerts WHERE rule_id=$1`, rule.ID)
-		_, _ = pg.Exec(`DELETE FROM blue_rules WHERE id=$1`, rule.ID)
-		for _, event := range allEvents {
-			_, _ = pg.Exec(`DELETE FROM blue_events WHERE id=$1`, event.ID)
-		}
-		_, _ = pg.Exec(`DELETE FROM blue_cases WHERE id IN ($1,$2)`, caseItem.ID, otherCase.ID)
-	})
-	base := time.Now().UTC().Add(-time.Hour)
-	eventsToImport := []db.BlueEvent{
-		{CaseID: &caseItem.ID, Source: "selected-chat-evidence", EventType: "http", Severity: "medium",
-			Message: "OLD-SELECTED-EVENT", OccurredAt: base, Raw: json.RawMessage(`{"path":"/old"}`)},
-		{CaseID: &otherCase.ID, Source: "selected-chat-evidence", EventType: "http", Severity: "medium",
-			Message: "PRIVATE-OTHER-CASE-EVENT", OccurredAt: base.Add(time.Second), Raw: json.RawMessage(`{"path":"/private"}`)},
-	}
-	for i := 0; i < blueChatEvidenceEvents+2; i++ {
-		eventsToImport = append(eventsToImport, db.BlueEvent{CaseID: &caseItem.ID, Source: "selected-chat-evidence", EventType: "http",
-			Severity: "info", Message: fmt.Sprintf("newer event %d", i), OccurredAt: base.Add(time.Duration(i+2) * time.Second),
-			Raw: json.RawMessage(`{"path":"/recent"}`)})
-	}
-	allEvents, err = pg.ImportBlueEvents(ctx, eventsToImport)
-	if err != nil {
-		t.Fatal(err)
-	}
-	alerts := make([]*db.BlueAlert, 0, len(allEvents))
-	for _, event := range allEvents {
-		alert, err := pg.UpsertBlueAlert(ctx, db.BlueAlert{RuleID: rule.ID, EventID: event.ID, CaseID: event.CaseID,
-			Reason: "alert for " + event.Message})
-		if err != nil {
-			t.Fatal(err)
-		}
-		alerts = append(alerts, alert)
-	}
-	provider := &blueChatTestProvider{}
-	s := &Server{m: &Manager{pg: pg}, ctx: ctx, jwtKey: []byte(strings.Repeat("s", 32)), llmOn: true, llmProv: provider}
-	h := s.Handler()
-	token, err := signJWT(s.signingKey(s.readPassHash()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var conv db.Conversation
-	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/conversations", map[string]any{"title": "selected-evidence-test"}, http.StatusOK, &conv)
-	t.Cleanup(func() { _ = pg.DeleteConversation(conv.ID) })
-	path := "/api/blue/conversations/" + i64s(conv.ID) + "/messages"
-	blueAPIRequest(t, h, token, http.MethodPost, path, map[string]any{"message": "No case", "event_ids": []int64{allEvents[0].ID}}, http.StatusBadRequest, nil)
-	blueAPIRequest(t, h, token, http.MethodPost, path, map[string]any{"message": "Wrong event", "case_id": caseItem.ID, "event_ids": []int64{allEvents[1].ID}}, http.StatusBadRequest, nil)
-	blueAPIRequest(t, h, token, http.MethodPost, path, map[string]any{"message": "Wrong alert", "case_id": caseItem.ID, "alert_ids": []int64{alerts[1].ID}}, http.StatusBadRequest, nil)
-	blueAPIRequest(t, h, token, http.MethodPost, path, map[string]any{"message": "Duplicate", "case_id": caseItem.ID, "event_ids": []int64{allEvents[0].ID, allEvents[0].ID}}, http.StatusBadRequest, nil)
-	blueAPIRequest(t, h, token, http.MethodPost, path, map[string]any{"message": "Too many", "case_id": caseItem.ID, "event_ids": make([]int64, blueChatEvidenceEvents+1)}, http.StatusBadRequest, nil)
-	if len(provider.snapshot()) != 0 {
-		t.Fatal("invalid evidence reached the model")
-	}
-	blueAPIRequest(t, h, token, http.MethodPost, path, map[string]any{"message": "Investigate this old record", "case_id": caseItem.ID,
-		"event_ids": []int64{allEvents[0].ID}, "alert_ids": []int64{alerts[0].ID}}, http.StatusAccepted, nil)
-	waitBlueChatIdle(t, h, token, "/api/blue/conversations/"+i64s(conv.ID))
-	requests := provider.snapshot()
-	if len(requests) != 1 {
-		t.Fatalf("expected one model request, got %d", len(requests))
-	}
-	var prompt string
-	for _, message := range requests[0].Messages {
-		prompt += message.Text()
-	}
-	if !strings.Contains(prompt, "OLD-SELECTED-EVENT") || !strings.Contains(prompt, "alert for OLD-SELECTED-EVENT") ||
-		strings.Contains(prompt, "PRIVATE-OTHER-CASE-EVENT") || !strings.Contains(prompt, `"selected_event_ids"`) {
-		t.Fatalf("selected case evidence missing or crossed case boundary: %q", prompt)
-	}
-	var messages struct {
-		Items []ActivityDTO `json:"items"`
-	}
-	blueAPIRequest(t, h, token, http.MethodGet, path, nil, http.StatusOK, &messages)
-	var selected struct {
-		BlueCase struct {
-			EventIDs         []int64 `json:"event_ids"`
-			AlertIDs         []int64 `json:"alert_ids"`
-			SelectedEventIDs []int64 `json:"selected_event_ids"`
-			SelectedAlertIDs []int64 `json:"selected_alert_ids"`
-		} `json:"blue_case"`
-	}
-	for _, item := range messages.Items {
-		if item.Kind == "user" && item.Summary == "Investigate this old record" {
-			if err := json.Unmarshal(item.Metadata, &selected); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if len(selected.BlueCase.SelectedEventIDs) != 1 || selected.BlueCase.SelectedEventIDs[0] != allEvents[0].ID ||
-		len(selected.BlueCase.SelectedAlertIDs) != 1 || selected.BlueCase.SelectedAlertIDs[0] != alerts[0].ID ||
-		len(selected.BlueCase.EventIDs) != blueChatEvidenceEvents || len(selected.BlueCase.AlertIDs) != blueChatEvidenceAlerts {
-		t.Fatalf("selected provenance missing: %+v", selected)
-	}
-	largeRaw, err := json.Marshal(map[string]string{"blob": strings.Repeat("界", 600)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	largeRecords := make([]db.BlueEvent, 0, blueChatEvidenceEvents)
-	for i := 0; i < blueChatEvidenceEvents; i++ {
-		largeRecords = append(largeRecords, db.BlueEvent{CaseID: &caseItem.ID, Source: "selected-chat-evidence", EventType: "http",
-			Severity: "info", Message: strings.Repeat("界", 600), OccurredAt: base.Add(time.Duration(i+100) * time.Second), Raw: largeRaw})
-	}
-	largeStored, err := pg.ImportBlueEvents(ctx, largeRecords)
-	if err != nil {
-		t.Fatal(err)
-	}
-	allEvents = append(allEvents, largeStored...)
-	largeIDs := make([]int64, 0, len(largeStored))
-	for _, event := range largeStored {
-		largeIDs = append(largeIDs, event.ID)
-	}
-	blueAPIRequest(t, h, token, http.MethodPost, path, map[string]any{"message": "Do not silently drop my selected evidence", "case_id": caseItem.ID,
-		"event_ids": largeIDs}, http.StatusBadRequest, nil)
-	if len(provider.snapshot()) != 1 {
-		t.Fatal("oversized selected evidence reached the model")
-	}
-}
-
-func waitBlueChatIdle(t *testing.T, h http.Handler, token, path string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var status struct {
-			Running bool `json:"running"`
-		}
-		blueAPIRequest(t, h, token, http.MethodGet, path+"/messages?since=0", nil, http.StatusOK, &status)
-		if !status.Running {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("blue chat did not finish")
-		}
-		time.Sleep(20 * time.Millisecond)
+	blueAPIRequest(t, h, token, http.MethodGet, "/api/blue/conversations/"+i64s(blue.ID)+"/messages", nil, http.StatusOK, nil)
+	blueAPIRequest(t, h, token, http.MethodGet, "/api/blue/conversations/"+i64s(blue.ID)+"/side-questions", nil, http.StatusOK, nil)
+	blueAPIRequest(t, h, token, http.MethodPost, "/api/blue/conversations/delete/batch", map[string]any{"ids": []int64{blue.ID}}, http.StatusOK, nil)
+	if c, _ := pg.GetConversation(blue.ID); c != nil {
+		t.Fatal("blue batch delete left the conversation")
 	}
 }

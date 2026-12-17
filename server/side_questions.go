@@ -242,7 +242,20 @@ func (s *Server) sideParent(w http.ResponseWriter, r *http.Request, kind string)
 			writeErr(w, 500, err.Error())
 			return p, false
 		}
-		if c == nil || (c.AgentKey == blueChatAgentKey) != (kind == "blue_conversation") {
+		if c == nil {
+			writeErr(w, 404, "conversation not found")
+			return p, false
+		}
+		team := db.TeamRed
+		if kind == "blue_conversation" {
+			team = db.TeamBlue
+		}
+		inTeam, err := conversationInTeam(s.m.pg, c, team)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return p, false
+		}
+		if !inTeam {
 			writeErr(w, 404, "conversation not found")
 			return p, false
 		}

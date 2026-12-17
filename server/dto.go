@@ -540,6 +540,7 @@ type AgentDTO struct {
 	Name             string `json:"name"`
 	Description      string `json:"description"`
 	Role             string `json:"role"`
+	Team             string `json:"team"` // red | blue
 	Builtin          bool   `json:"builtin"`
 	Enabled          bool   `json:"enabled"`
 	MaxTurns         int    `json:"max_turns"`
@@ -564,6 +565,7 @@ func agentDTO(a *db.Agent) AgentDTO {
 		Name:               a.Name,
 		Description:        a.Description,
 		Role:               a.Role,
+		Team:               a.Team,
 		Builtin:            a.Builtin,
 		Enabled:            a.Enabled,
 		MaxTurns:           a.MaxTurns,

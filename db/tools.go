@@ -174,6 +174,41 @@ func (d *DB) AddAgentToToolBinding(agentKey string, keys []string) error {
 	return nil
 }
 
+// CopyAgentBindings gives dstKey every tool binding, MCP visibility row and
+// skill visibility row that srcKey has. It only adds (never removes), so it is
+// safe to run again; callers guard it with a settings flag so a later manual
+// unbind on dstKey is not undone.
+func (d *DB) CopyAgentBindings(srcKey, dstKey string) error {
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.Exec(`UPDATE tools SET agents = agents || to_jsonb($2::text)
+		WHERE agents ? $1 AND NOT (agents ? $2)`, srcKey, dstKey); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+INSERT INTO agent_visibility(agent_id, resource_kind, resource_id, mcp_tool_name, enabled)
+SELECT dst.id, v.resource_kind, v.resource_id, v.mcp_tool_name, v.enabled
+FROM agent_visibility v
+JOIN agents src ON src.id = v.agent_id AND src.key = $1
+JOIN agents dst ON dst.key = $2
+ON CONFLICT DO NOTHING`, srcKey, dstKey); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
+SELECT dst.id, v.skill_name, v.enabled
+FROM agent_skill_visibility v
+JOIN agents src ON src.id = v.agent_id AND src.key = $1
+JOIN agents dst ON dst.key = $2
+ON CONFLICT DO NOTHING`, srcKey, dstKey); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // RemoveAgentFromToolBindings strips an agent key from every tool's `agents`
 // JSONB array — called when a custom agent is deleted so no tool keeps a dangling
 // binding. Uses jsonb `-` (remove array element) guarded by `?` (membership).

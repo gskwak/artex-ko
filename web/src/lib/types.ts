@@ -1133,6 +1133,7 @@ export interface Agent {
   name: string;
   description?: string;
   role: string;
+  team?: "red" | "blue"; // Which team's chat runs this agent (blue agents live only in /blue/chat)
   builtin: boolean;
   enabled: boolean;
   llm_profile_id?: number | null; // Bound LLM configuration; null/absent follows task/conversation/global setting
