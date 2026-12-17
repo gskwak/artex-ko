@@ -250,9 +250,11 @@ func TestNotifyEndToEndRealtimeDelivery(t *testing.T) {
 		t.Fatalf("expected 1 message, got %d", hook.count())
 	}
 	text := markdownText(t, hook.last(t))
-	// "SQL注入" 은 입력으로 넣은 취약점 제목이라 카드에 그대로 에코된다(사용자 데이터,
-	// 번역 대상 아님). "높음"·"개요" 는 렌더 라벨이다 — 심각도는 notify.SeverityLabel("high")
-	// 가 내는 "🟠 높음", 요약 머리글은 writeItem 이 붙이는 "**개요**:" 에 각각 들어 있다.
+	// "SQL注入" is the vulnerability title passed in as input, so it is echoed
+	// into the card verbatim (user data, not subject to translation). "높음" and
+	// "개요" are rendered labels: the severity appears in "🟠 높음" produced by
+	// notify.SeverityLabel("high"), and the summary heading in the "**개요**:"
+	// that writeItem prepends.
 	for _, want := range []string{"SQL注入", "높음", "개요"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("message body is missing %q:\n%s", want, text)

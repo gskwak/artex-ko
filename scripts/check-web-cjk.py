@@ -58,14 +58,16 @@ import re
 import subprocess
 import sys
 
-# CJK 한자 블록만. 한글(AC00–D7A3)·가나·전각 문장부호는 들어 있지 않다.
-# 범위: 확장 A + 통합 한자(U+3400–U+9FFF = 㐀–鿿), 호환 한자(U+F900–U+FAFF = 豈–﫿),
-#       보충 평면 확장 B 이상(U+20000–U+2FFFF).
+# CJK Han blocks only. Hangul (AC00–D7A3), kana and full-width punctuation are not included.
+# Ranges: Extension A + Unified Ideographs (U+3400–U+9FFF = 㐀–鿿),
+#         Compatibility Ideographs (U+F900–U+FAFF = 豈–﫿),
+#         supplementary-plane Extension B and above (U+20000–U+2FFFF).
 HAN = re.compile(r"[㐀-鿿豈-﫿\U00020000-\U0002ffff]")
 
-# 화면에 일부러 남기는 한자(예: 언어 스위처 `中文`). 지금은 비어 있다 —
-# 비우면 어떤 한자든 게이트에 걸린다. 예외를 더할 때는 글자와 사유를 함께 적는다.
-# 예) ALLOWED_HAN = {"中", "文"}  # 언어 스위처 '中文' 라벨(상류 대조용)
+# Han characters intentionally left on screen (e.g. the language switcher's `中文`).
+# Currently empty: when empty, any Han character fails the gate. When adding an
+# exception, record both the character and the reason.
+# e.g. ALLOWED_HAN = {"中", "文"}  # language switcher '中文' label (for upstream comparison)
 ALLOWED_HAN: set = set()
 
 

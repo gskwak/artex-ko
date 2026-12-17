@@ -11,10 +11,13 @@ import (
 // 한국어 판정은 F3a 가 만든 assertKoreanError(한글 포함·중국어 한자 0)를, 응답 본문
 // 추출은 task_categories 테스트의 decodeErrorField 를 재사용한다(같은 package server).
 
-// TestGoalErrorConstantsLocalized 는 응답 상수 7종이 전부 한국어임을 단언한다. 목표
-// 조회·저장(目标不存在·읽기 실패)은 Store·DB 를 거쳐야 도달하므로 DB 없는 이 호스트에서
-// 끝까지 못 몰아, 그 문구들은 상수 자체를 단언한다(intent_intervention 선례). 입력 검증·
-// 삭제 장벽 경로는 아래 HTTP 테스트가 응답 본문까지 확인한다.
+// TestGoalErrorConstantsLocalized asserts that all 7 response constants are
+// Korean. Goal lookup/save errors (goal not found / read failure) are only
+// reachable through the Store and DB, so they cannot be driven end to end on
+// this DB-less host; for those messages the constants themselves are asserted
+// (following the intent_intervention precedent). Input validation and
+// deletion-barrier paths are checked down to the response body by the HTTP
+// tests below.
 func TestGoalErrorConstantsLocalized(t *testing.T) {
 	cases := map[string]string{
 		"task_deleting_add":    errGoalTaskDeletingAdd,

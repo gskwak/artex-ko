@@ -12,7 +12,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// Task-level timeout coordinator (see docs/任务级超时与收尾设计.md §4/§8.5).
+// Task-level timeout coordinator (see the upstream task-level timeout and wrap-up design doc §4/§8.5).
 // Absolute wall clock: each task with a timeout gets a timer goroutine that runs
 // this ordered wrap-up sequence when the deadline arrives:
 //   ① settling → ② workers stop accepting new intents / ③ planner drops routine notifications
