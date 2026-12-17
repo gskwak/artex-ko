@@ -251,6 +251,11 @@ function TaskDetailInner() {
     Promise.all([api.task(id), api.stats(id).catch(() => null)])
       .then(([task, s]) => {
         if (taskLoadInFlight.current !== id) return;
+        // This page shows only red team tasks; a blue team task reads as not found.
+        if (task.team === "blue") {
+          setTask(null);
+          return;
+        }
         const base = { ...task };
         const at = s?.active_task;
         if (at) {

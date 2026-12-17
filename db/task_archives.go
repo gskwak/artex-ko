@@ -183,7 +183,9 @@ func (d *DB) GetTaskArchiveByTask(taskID int64) (*TaskArchive, error) {
 	return item, err
 }
 
-func (d *DB) ListTaskArchives(search, state string, page, size int) (TaskArchivePage, error) {
+// ListTaskArchives pages one team's archives. The archived task row is kept
+// (soft-deleted) until the archive is deleted, so it still names the team.
+func (d *DB) ListTaskArchives(team, search, state string, page, size int) (TaskArchivePage, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -193,14 +195,16 @@ func (d *DB) ListTaskArchives(search, state string, page, size int) (TaskArchive
 	search = strings.TrimSpace(search)
 	state = strings.TrimSpace(state)
 	where := `WHERE ($1='' OR task_id::text ILIKE '%'||$1||'%' OR task_name ILIKE '%'||$1||'%' OR task_description ILIKE '%'||$1||'%')
-AND ($2='' OR state=$2)`
+AND ($2='' OR state=$2)
+AND task_id IN (SELECT id FROM tasks WHERE team=$3)`
+	team = NormalizeTeam(team)
 	var out TaskArchivePage
 	out.Page, out.Size = page, size
-	if err := d.QueryRow(`SELECT count(*) FROM task_archives `+where, search, state).Scan(&out.Total); err != nil {
+	if err := d.QueryRow(`SELECT count(*) FROM task_archives `+where, search, state, team).Scan(&out.Total); err != nil {
 		return out, err
 	}
 	rows, err := d.Query(`SELECT `+taskArchiveCols+` FROM task_archives `+where+`
-ORDER BY COALESCE(archived_at, requested_at) DESC, id DESC LIMIT $3 OFFSET $4`, search, state, size, (page-1)*size)
+ORDER BY COALESCE(archived_at, requested_at) DESC, id DESC LIMIT $4 OFFSET $5`, search, state, team, size, (page-1)*size)
 	if err != nil {
 		return out, err
 	}

@@ -1173,8 +1173,9 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
+	team := requestTaskTeam(r)
 	active := ""
-	if t := s.m.ActiveTask(); t != nil {
+	if t := s.m.ActiveTask(); t != nil && taskInTeam(t, team) {
 		active = t.ID
 	}
 	list := s.m.List()
@@ -1182,6 +1183,9 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
 	dtos := make([]TaskDTO, 0, len(list))
 	for _, t := range list {
+		if !taskInTeam(t, team) {
+			continue // Each team's task list shows only its own tasks.
+		}
 		dto := taskDTO(t, s.resolvedTaskStatus(t))
 		applyTaskArchiveBlocker(&dto, archiveBlockers)
 		metric := metrics[t.ExpID]
@@ -1585,6 +1589,7 @@ func truncateReply(s string) string {
 
 type createTaskReq struct {
 	Name                 string   `json:"name,omitempty"` // Optional task name; omitted/empty means unnamed.
+	Team                 string   `json:"team,omitempty"` // Owning team (red|blue); omitted uses ?team= or red.
 	CategoryID           *int64   `json:"category_id,omitempty"`
 	Description          string   `json:"description"`
 	Goal                 string   `json:"goal"`
@@ -1609,6 +1614,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Description) == "" {
 		req.Description = "Untitled task"
 	}
+	team := requestTaskTeam(r)
+	if req.Team != "" {
+		team = db.NormalizeTeam(req.Team)
+	}
 	if len(req.LLMProfileIDs) == 0 && req.LLMProfileID != nil {
 		req.LLMProfileIDs = []int64{*req.LLMProfileID}
 	}
@@ -1631,7 +1640,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, errCreateTaskSourceInvalid)
 			return
 		}
-		if _, ok := s.m.Task(strconv.FormatInt(id, 10)); !ok {
+		// A source task must belong to the same team as the new task.
+		if src, ok := s.m.Task(strconv.FormatInt(id, 10)); !ok || !taskInTeam(src, team) {
 			writeErr(w, 400, fmt.Sprintf(trMsg(errCreateTaskSourceNotFound), id))
 			return
 		}
@@ -1650,7 +1660,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
-		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
+		Name: strings.TrimSpace(req.Name), Team: team, CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds,
 		CoverageEnabled: req.CoverageEnabled,

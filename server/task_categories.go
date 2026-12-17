@@ -66,12 +66,12 @@ func writeTaskCategoryError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (s *Server) pgListTaskCategories(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) pgListTaskCategories(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
 		return
 	}
-	categories, err := pg.ListTaskCategories()
+	categories, err := pg.ListTaskCategories(requestTaskTeam(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -88,7 +88,7 @@ func (s *Server) pgCreateTaskCategory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	category, err := pg.CreateTaskCategory(*request.Name)
+	category, err := pg.CreateTaskCategory(*request.Name, requestTaskTeam(r))
 	if err != nil {
 		writeTaskCategoryError(w, err)
 		return

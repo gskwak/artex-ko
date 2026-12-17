@@ -924,7 +924,7 @@ export default function BlueDashboardPage() {
                     sortedTasks.map((task) => (
                       <tr key={task.id} className="border-b transition-colors last:border-0 hover:bg-muted/30">
                         <td className="max-w-xs px-4 py-3">
-                          <Link href={`/blue/tasks/detail?id=${task.id}`} className="group flex flex-col">
+                          <Link href="/blue/tasks" className="group flex flex-col">
                             <span className="truncate font-medium group-hover:underline">{task.title}</span>
                             <span className="mt-0.5 truncate text-[10px] text-muted-foreground">
                               {task.description || `#${task.id}`}

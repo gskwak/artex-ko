@@ -89,6 +89,7 @@ import type {
   TaskLLMResolutions,
   TaskNode,
   TaskScopeRow,
+  TaskTeam,
   TaskTemplate,
   TokenTotal,
   TokenUsage,
@@ -267,6 +268,8 @@ const del = <T>(p: string, body?: unknown) =>
 
 // Go serializes nil slices as JSON null — coerce to [].
 const arr = <T>(x: T[] | null | undefined): T[] => x ?? [];
+// Red is the server default, so red requests stay byte-identical to before team ownership.
+const teamQuery = (team: TaskTeam) => (team === "blue" ? "?team=blue" : "");
 const tq = (task?: string, sep: "?" | "&" = "?") => (task ? `${sep}task=${encodeURIComponent(task)}` : "");
 
 // findingFilterParams serializes the findings page filters into a query string. The list,
@@ -308,8 +311,12 @@ export const api = {
     }),
 
   // ---- tasks ----
-  tasks: () =>
-    get<{ tasks: Task[]; active: string }>("/tasks").then((r) => ({ tasks: arr(r.tasks), active: r.active ?? "" })),
+  // team selects which team's task workspace to read; omitted means the red team.
+  tasks: (team: TaskTeam = "red") =>
+    get<{ tasks: Task[]; active: string }>(`/tasks${teamQuery(team)}`).then((r) => ({
+      tasks: arr(r.tasks),
+      active: r.active ?? "",
+    })),
   task: (id: string) => get<Task>(`/tasks/${encodeURIComponent(id)}`),
   createTask: (input: {
     name?: string;
@@ -324,8 +331,10 @@ export const api = {
     planHeartbeatSeconds?: number;
     coverageEnabled?: boolean;
     interceptRules?: AssetInterceptRuleInput[];
+    team?: TaskTeam;
   }) =>
     post<Task>("/tasks", {
+      team: input.team ?? "red",
       name: input.name ?? "",
       category_id: input.categoryId ?? null,
       description: input.description,
@@ -339,11 +348,13 @@ export const api = {
       coverage_enabled: input.coverageEnabled ?? true, // Enabled by default; false disables asset coverage.
       intercept_rules: input.interceptRules ?? [], // Task-level asset intercept rules.
     }),
-  taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
+  taskCategories: (team: TaskTeam = "red") =>
+    get<{ categories: TaskCategory[] }>(`/task-categories${teamQuery(team)}`).then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
   renameTask: (id: string, name: string) => patch<Task>(`/tasks/${id}`, { name }),
   pinTask: (id: string, pinned: boolean) => patch<Task>(`/tasks/${id}`, { pinned }),
-  createTaskCategory: (name: string) => post<TaskCategory>("/task-categories", { name }),
+  createTaskCategory: (name: string, team: TaskTeam = "red") =>
+    post<TaskCategory>(`/task-categories${teamQuery(team)}`, { name }),
   renameTaskCategory: (id: number, name: string) => patch<TaskCategory>(`/task-categories/${id}`, { name }),
   deleteTaskCategory: (id: number) => del<{ deleted: number }>(`/task-categories/${id}`),
   updateTaskCategory: (taskId: string, categoryId?: number) =>
@@ -380,8 +391,9 @@ export const api = {
     post<{ id: string; paused: boolean; queued: boolean; status: string }>(`/tasks/${id}/control`, { action }),
   controlTasksBatch: (taskIds: string[], action: "pause" | "resume") =>
     post<{ items: BatchControlItem[] }>("/tasks/control/batch", { task_ids: taskIds, action }),
-  taskArchives: (input?: { page?: number; size?: number; q?: string; state?: string }) => {
+  taskArchives: (input?: { page?: number; size?: number; q?: string; state?: string; team?: TaskTeam }) => {
     const query = new URLSearchParams();
+    if (input?.team === "blue") query.set("team", "blue");
     query.set("page", String(input?.page ?? 1));
     query.set("size", String(input?.size ?? 20));
     if (input?.q) query.set("q", input.q);

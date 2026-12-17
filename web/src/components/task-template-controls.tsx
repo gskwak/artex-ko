@@ -34,7 +34,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { AssetInterceptRuleInput, TaskCategory, TaskTemplate } from "@/lib/types";
+import type { AssetInterceptRuleInput, TaskCategory, TaskTeam, TaskTemplate } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface TemplateDraft {
@@ -56,6 +56,7 @@ interface TaskTemplateManagerProps {
   onCreated: (template: TaskTemplate) => void;
   onUpdated: (template: TaskTemplate) => void;
   onDeleted: (id: number) => void;
+  team?: TaskTeam;
 }
 
 const emptyDraft = (): TemplateDraft => ({
@@ -84,6 +85,7 @@ function TaskTemplateManager({
   onCreated,
   onUpdated,
   onDeleted,
+  team = "red",
 }: TaskTemplateManagerProps) {
   const t = useTranslations("taskTemplate");
   const [selectedID, setSelectedID] = React.useState<number | null>(null);
@@ -97,10 +99,10 @@ function TaskTemplateManager({
   React.useEffect(() => {
     if (!open) return;
     api
-      .taskCategories()
+      .taskCategories(team)
       .then(setCategories)
       .catch(() => setCategories([]));
-  }, [open]);
+  }, [open, team]);
 
   React.useEffect(() => {
     if (open && !wasOpen.current) {
@@ -355,6 +357,7 @@ interface TaskTemplateControlsProps {
   onSelectedTemplateIDChange: (id: number | null) => void;
   onApply: (template: TaskTemplate) => void;
   portalContainer?: React.RefObject<HTMLElement | null>;
+  team?: TaskTeam; // Whose task categories the template manager offers; defaults to red.
 }
 
 export function TaskTemplateControls({
@@ -366,6 +369,7 @@ export function TaskTemplateControls({
   onSelectedTemplateIDChange,
   onApply,
   portalContainer,
+  team = "red",
 }: TaskTemplateControlsProps) {
   const t = useTranslations("taskTemplate");
   const [templates, setTemplates] = React.useState<TaskTemplate[]>([]);
@@ -534,6 +538,7 @@ export function TaskTemplateControls({
         onCreated={upsertTemplate}
         onUpdated={upsertTemplate}
         onDeleted={deleteTemplate}
+        team={team}
       />
     </>
   );

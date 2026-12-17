@@ -564,6 +564,30 @@ CREATE INDEX IF NOT EXISTS idx_tasks_pinned ON tasks(pinned_at DESC)
     WHERE deleted_at IS NULL AND pinned_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_archived ON tasks(archived_at DESC)
     WHERE archived_at IS NOT NULL;
+-- Team ownership: red team tasks appear only under /redteam/tasks, blue team tasks
+-- only under /blue/tasks. Existing tasks stay with the red team.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS team TEXT NOT NULL DEFAULT 'red';
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid='tasks'::regclass AND conname='tasks_team_ck'
+    ) THEN
+        ALTER TABLE tasks ADD CONSTRAINT tasks_team_ck CHECK (team IN ('red','blue'));
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_tasks_team ON tasks(team) WHERE deleted_at IS NULL;
+-- Task categories are per team, so a category name is unique within its team only.
+ALTER TABLE task_categories ADD COLUMN IF NOT EXISTS team TEXT NOT NULL DEFAULT 'red';
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conrelid='task_categories'::regclass AND conname='task_categories_team_ck'
+    ) THEN
+        ALTER TABLE task_categories ADD CONSTRAINT task_categories_team_ck CHECK (team IN ('red','blue'));
+    END IF;
+END $$;
+ALTER TABLE task_categories DROP CONSTRAINT IF EXISTS task_categories_nkey_key;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_task_categories_team_nkey ON task_categories(team, nkey);
 
 -- Cold task archives retain only compact metadata in PostgreSQL. The complete
 -- task payload lives in a versioned .tar.zst package under data/archives/tasks.

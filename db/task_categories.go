@@ -60,20 +60,22 @@ func taskCategoryUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-func (d *DB) CreateTaskCategory(name string) (*TaskCategory, error) {
+// CreateTaskCategory creates a category owned by team (red or blue).
+func (d *DB) CreateTaskCategory(name, team string) (*TaskCategory, error) {
+	categoryTeam := NormalizeTeam(team)
 	name, nkey, err := normalizeTaskCategoryName(name)
 	if err != nil {
 		return nil, err
 	}
 	category, err := scanTaskCategory(d.QueryRow(`
 WITH inserted AS (
-    INSERT INTO task_categories(name, nkey)
-    VALUES ($1,$2)
-    ON CONFLICT (nkey) DO NOTHING
+    INSERT INTO task_categories(name, nkey, team)
+    VALUES ($1,$2,$3)
+    ON CONFLICT (team, nkey) DO NOTHING
     RETURNING *
 )
 SELECT inserted.id, inserted.name, inserted.nkey, 0, inserted.created_at, inserted.updated_at
-FROM inserted`, name, nkey))
+FROM inserted`, name, nkey, categoryTeam))
 	if err == sql.ErrNoRows {
 		return nil, ErrTaskCategoryNameConflict
 	}
@@ -83,13 +85,15 @@ FROM inserted`, name, nkey))
 	return &category, nil
 }
 
-func (d *DB) ListTaskCategories() ([]*TaskCategory, error) {
+// ListTaskCategories lists one team's categories.
+func (d *DB) ListTaskCategories(team string) ([]*TaskCategory, error) {
 	rows, err := d.Query(`
-SELECT ` + taskCategoryCols + `
+SELECT `+taskCategoryCols+`
 FROM task_categories category
 LEFT JOIN tasks task ON task.category_id=category.id
+WHERE category.team=$1
 GROUP BY category.id
-ORDER BY category.name, category.id`)
+ORDER BY category.name, category.id`, NormalizeTeam(team))
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +185,7 @@ WITH selected AS (
     SELECT * FROM task_categories WHERE id=$2
 ), updated AS (
     UPDATE tasks SET category_id=$2
-    WHERE id=$1 AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM selected)
+    WHERE id=$1 AND deleted_at IS NULL AND team=(SELECT team FROM selected)
     RETURNING id
 )
 SELECT selected.id, selected.name, selected.nkey,
@@ -244,6 +248,7 @@ func (d *DB) SetTasksCategory(taskIDs []int64, categoryID *int64) ([]int64, *Tas
 	rows, err := tx.Query(`
 UPDATE tasks SET category_id=$2
 WHERE id=ANY($1::bigint[]) AND deleted_at IS NULL
+  AND ($2::bigint IS NULL OR team=(SELECT team FROM task_categories WHERE id=$2))
 RETURNING id`, taskIDs, categoryID)
 	if err != nil {
 		return nil, nil, err

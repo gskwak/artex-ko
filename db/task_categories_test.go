@@ -16,14 +16,14 @@ func TestTaskCategoryCRUDAndTaskAssignment(t *testing.T) {
 	defer d.Close()
 
 	name := fmt.Sprintf("Category %d", time.Now().UnixNano())
-	category, err := d.CreateTaskCategory("  " + strings.ReplaceAll(name, " ", "   ") + "  ")
+	category, err := d.CreateTaskCategory("  "+strings.ReplaceAll(name, " ", "   ")+"  ", "red")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if category.Name != name {
 		t.Fatalf("category name=%q, want %q", category.Name, name)
 	}
-	if _, err := d.CreateTaskCategory(strings.ToUpper(name)); !errors.Is(err, ErrTaskCategoryNameConflict) {
+	if _, err := d.CreateTaskCategory(strings.ToUpper(name), "red"); !errors.Is(err, ErrTaskCategoryNameConflict) {
 		t.Fatalf("duplicate error=%v, want %v", err, ErrTaskCategoryNameConflict)
 	}
 
@@ -98,7 +98,7 @@ func TestSetTasksCategoryBatch(t *testing.T) {
 	defer d.Close()
 
 	stamp := time.Now().UnixNano()
-	category, err := d.CreateTaskCategory(fmt.Sprintf("Batch %d", stamp))
+	category, err := d.CreateTaskCategory(fmt.Sprintf("Batch %d", stamp), "red")
 	if err != nil {
 		t.Fatal(err)
 	}

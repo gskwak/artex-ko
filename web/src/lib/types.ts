@@ -4,9 +4,13 @@
 export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | "failed" | "timeout";
 export type EngineMode = "exploring" | "paused" | "stalled" | "idle";
 
+// Owning team of a task. Red team tasks live under /redteam/tasks, blue team tasks under /blue/tasks.
+export type TaskTeam = "red" | "blue";
+
 export interface Task {
   id: string;
   name?: string; // Optional task name; empty/absent means unnamed, display falls back to description
+  team?: TaskTeam; // Owning team; absent means red (tasks created before team ownership)
   category_id?: number;
   category_name?: string;
   pinned?: boolean;
